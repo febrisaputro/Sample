@@ -36,6 +36,7 @@ export default function MasterDataManager({
   onSeedDefaultBuyers, 
   onSaveSampleType, 
   onDeleteSampleType, 
+  onSeedDefaultSampleTypes,
   onSaveSize, 
   onDeleteSize, 
   onSeedDefaultSizes, 
@@ -556,9 +557,21 @@ export default function MasterDataManager({
             )}
 
             {subTab === 'SAMPLE_TYPES' && (
-              <button className="btn-primary" onClick={() => handleOpenTypeModal()}>
-                <Plus size={16} /> Tambah Jenis Sample
-              </button>
+              <>
+                {onSeedDefaultSampleTypes && (
+                  <button
+                    className="btn-secondary"
+                    onClick={onSeedDefaultSampleTypes}
+                    title="Muat daftar jenis sample standar (FIT, PPS, GARMENT_TEST, MA, PROTO, LR, SMS, PHS, TOP)"
+                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <Sparkles size={16} color="var(--primary)" /> Muat Standar Jenis Sample
+                  </button>
+                )}
+                <button className="btn-primary" onClick={() => handleOpenTypeModal()}>
+                  <Plus size={16} /> Tambah Jenis Sample
+                </button>
+              </>
             )}
 
             {subTab === 'SIZES' && (

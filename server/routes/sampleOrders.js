@@ -104,6 +104,13 @@ async function ensureSampleOrderColumns() {
       `);
 
       await query(`
+        ALTER TABLE sample_orders
+          ADD COLUMN IF NOT EXISTS product_item VARCHAR(100) DEFAULT 'PANT',
+          ADD COLUMN IF NOT EXISTS sample_type VARCHAR(50) DEFAULT '1ST_FIT',
+          ADD COLUMN IF NOT EXISTS md_priority_level INTEGER DEFAULT 2;
+      `).catch(() => {});
+
+      await query(`
         ALTER TABLE sample_order_details
           ADD COLUMN IF NOT EXISTS plan_washing_send DATE,
           ADD COLUMN IF NOT EXISTS plan_washing_receive DATE,
@@ -679,6 +686,9 @@ router.post('/bulk', async (req, res) => {
       const qtyVal = Math.max(1, Number(headerData.qty || data.qty) || 1);
       const priorityVal = Number(headerData.md_priority_level || data.md_priority_level) || 2;
       const statusVal = headerData.status_sample || data.status_sample || data.status || 'DRAFT';
+      const rawSampleType = String(headerData.sample_type || data.sample_type || '').trim();
+      const sampleTypeVal = (rawSampleType ? rawSampleType.replace(/\s+/g, '_').toUpperCase() : '1ST_FIT').slice(0, 50);
+      const productItemVal = String(headerData.product_item || data.product_item || 'PANT').trim().toUpperCase().slice(0, 100) || 'PANT';
       const actualSubmitVal = cleanDate(detailData.actual_submit || data.actual_submit || data.actual_sample_submit);
       const actualCompleteVal = cleanDate(detailData.actual_complete || data.actual_complete);
       const settingStartDate = cleanDate(detailData.setting_start_date !== undefined ? detailData.setting_start_date : data.setting_start_date);
@@ -729,6 +739,8 @@ router.post('/bulk', async (req, res) => {
         qtyVal,
         priorityVal,
         statusVal,
+        sampleTypeVal,
+        productItemVal,
         actualSubmitVal,
         actualCompleteVal,
         settingStartDate,
@@ -749,6 +761,34 @@ router.post('/bulk', async (req, res) => {
     ];
     const { schedulesMap } = calculateFleetSampleSchedules(fleetInput, holidays, maxCapacity);
 
+    // Ensure uploaded sample types exist in master sample_types table
+    const uniqueTypes = Array.from(new Set(preparedBatch.map(item => item.sampleTypeVal).filter(Boolean)));
+    for (const typeCode of uniqueTypes) {
+      const existingType = await query('SELECT id FROM sample_types WHERE type_code = ?', [typeCode]).catch(() => []);
+      if (!existingType || existingType.length === 0) {
+        const typeId = `ST-${typeCode.replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'TYPE'}-${Date.now().toString().slice(-4)}`;
+        const typeName = typeCode.replace(/_/g, ' ');
+        const typeInsertSql = isPostgres
+          ? 'INSERT INTO sample_types (id, type_code, type_name) VALUES (?, ?, ?) ON CONFLICT (type_code) DO NOTHING'
+          : 'INSERT IGNORE INTO sample_types (id, type_code, type_name) VALUES (?, ?, ?)';
+        await query(typeInsertSql, [typeId, typeCode, typeName]).catch(() => {});
+      }
+    }
+
+    // Ensure uploaded product items exist in master product_items table
+    const uniqueItems = Array.from(new Set(preparedBatch.map(item => item.productItemVal).filter(Boolean)));
+    for (const itemCode of uniqueItems) {
+      const existingItem = await query('SELECT id FROM product_items WHERE item_code = ?', [itemCode]).catch(() => []);
+      if (!existingItem || existingItem.length === 0) {
+        const itemId = `ITM-${itemCode.replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'ITEM'}-${Date.now().toString().slice(-4)}`;
+        const itemName = itemCode.replace(/_/g, ' ');
+        const itemInsertSql = isPostgres
+          ? 'INSERT INTO product_items (id, item_code, item_name) VALUES (?, ?, ?) ON CONFLICT (item_code) DO NOTHING'
+          : 'INSERT IGNORE INTO product_items (id, item_code, item_name) VALUES (?, ?, ?)';
+        await query(itemInsertSql, [itemId, itemCode, itemName]).catch(() => {});
+      }
+    }
+
     for (let i = 0; i < preparedBatch.length; i++) {
       const {
         data,
@@ -764,6 +804,8 @@ router.post('/bulk', async (req, res) => {
         qtyVal,
         priorityVal,
         statusVal,
+        sampleTypeVal,
+        productItemVal,
         actualSubmitVal,
         actualCompleteVal,
         settingStartDate,
@@ -837,6 +879,9 @@ router.post('/bulk', async (req, res) => {
           print_embro = EXCLUDED.print_embro,
           washing = EXCLUDED.washing,
           bounding = EXCLUDED.bounding,
+          product_item = EXCLUDED.product_item,
+          sample_type = EXCLUDED.sample_type,
+          md_priority_level = EXCLUDED.md_priority_level,
           updated_at = NOW()
       ` : `
         INSERT INTO sample_orders (
@@ -860,6 +905,9 @@ router.post('/bulk', async (req, res) => {
           print_embro = VALUES(print_embro),
           washing = VALUES(washing),
           bounding = VALUES(bounding),
+          product_item = VALUES(product_item),
+          sample_type = VALUES(sample_type),
+          md_priority_level = VALUES(md_priority_level),
           updated_at = NOW()
       `;
 
@@ -878,8 +926,8 @@ router.post('/bulk', async (req, res) => {
         boolParam(hasPrintEmbro),
         boolParam(hasWashing),
         boolParam(hasBounding),
-        headerData.product_item || data.product_item || 'PANT',
-        headerData.sample_type || data.sample_type || '1ST_FIT',
+        productItemVal,
+        sampleTypeVal,
         priorityVal,
         headerData.created_by || data.created_by || 'upload'
       ];

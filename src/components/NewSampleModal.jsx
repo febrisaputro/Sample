@@ -86,6 +86,7 @@ export default function NewSampleModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sampleTypeFilter, setSampleTypeFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const [isDragging, setIsDragging] = useState(false);
   const pageSize = 15;
@@ -153,6 +154,8 @@ export default function NewSampleModal({
     setSaveSuccessMsg(null);
     setErrorMsg('');
     setSearchFilter('');
+    setStatusFilter('ALL');
+    setSampleTypeFilter('ALL');
     setCurrentPage(1);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -245,6 +248,63 @@ export default function NewSampleModal({
     return s.toUpperCase();
   };
 
+  const STANDARD_PIPELINE_STAGES = new Set([
+    'DRAFT',
+    'CUTTING',
+    'PRINT_EMBRO',
+    'PRINT EMBRO',
+    'SEWING',
+    'WASHING',
+    'QC',
+    'COMPLETED',
+    'ON_HOLD',
+    'CANCELLED',
+    'HOLD',
+    'CANCEL'
+  ]);
+
+  const normalizeSampleType = (rawType, rawStatusFallback = '') => {
+    const cleanInput = String(rawType ?? '').trim();
+    const isNullish = !cleanInput || ['-', 'null', 'n/a', 'na', 'none'].includes(cleanInput.toLowerCase());
+    let candidate = cleanInput;
+
+    if (isNullish) {
+      const statusText = String(rawStatusFallback ?? '').trim();
+      const upperStatus = statusText.toUpperCase().replace(/\s+/g, '_');
+      if (
+        statusText &&
+        !['-', 'null', 'n/a', 'na', 'none'].includes(statusText.toLowerCase()) &&
+        !STANDARD_PIPELINE_STAGES.has(upperStatus) &&
+        !STANDARD_PIPELINE_STAGES.has(statusText.toUpperCase())
+      ) {
+        candidate = statusText;
+      } else {
+        return sampleTypes[0]?.type_code || '1ST_FIT';
+      }
+    }
+
+    const compactKey = candidate.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const matched = sampleTypes.find(st => {
+      const codeKey = String(st.type_code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const nameKey = String(st.type_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      return codeKey === compactKey || nameKey === compactKey;
+    });
+    if (matched?.type_code) return matched.type_code;
+
+    return candidate.replace(/\s+/g, '_').toUpperCase().slice(0, 50);
+  };
+
+  const normalizePriorityLevel = (val) => {
+    if (val === undefined || val === null || val === '') return 2;
+    const s = String(val).trim().toUpperCase();
+    if (!s || s === '-' || s === 'NULL') return 2;
+    if (['1', 'P1', 'HIGH', 'URGENT', 'TINGGI', 'CRITICAL'].includes(s)) return 1;
+    if (['3', 'P3', 'LOW', 'RENDAH'].includes(s)) return 3;
+    const num = parseInt(s.replace(/[^0-9]/g, ''), 10);
+    if (num === 1 || num === 2 || num === 3) return num;
+    return 2;
+  };
+
   const normalizeBool = (val) => {
     if (!val && val !== 0) return false;
     if (typeof val === 'boolean') return val;
@@ -319,9 +379,32 @@ export default function NewSampleModal({
             const rawQty = getCellValue(row, 'QTY');
             const qty = Math.max(1, parseInt(String(rawQty).replace(/[^0-9]/g, ''), 10) || 1);
             
-            // Status Sample diambil langsung dari kolom Status pada berkas Excel
+            // Type Sample (FIT, PPS, GMT, MA, dll.), Product Item, Priority & Status Sample (Stage produksi)
             const rawStatus = getCellValue(row, 'Status') || getCellValue(row, 'STATUS') || getCellValue(row, 'STATUS SAMPLE') || getCellValue(row, 'Sample Status');
             const status = normalizeStatus(rawStatus);
+            const rawSampleType =
+              getCellValue(row, 'SAMPLE_TYPE') ||
+              getCellValue(row, 'SAMPLE TYPE') ||
+              getCellValue(row, 'TYPE SAMPLE') ||
+              getCellValue(row, 'JENIS SAMPLE') ||
+              getCellValue(row, 'TIPE SAMPLE') ||
+              getCellValue(row, 'TYPE');
+            const sampleTypeVal = normalizeSampleType(rawSampleType, rawStatus);
+            const rawProductItem = String(
+              getCellValue(row, 'PRODUCT_ITEM') ||
+              getCellValue(row, 'PRODUCT ITEM') ||
+              getCellValue(row, 'GARMENT ITEM') ||
+              getCellValue(row, 'ITEM') ||
+              ''
+            ).trim().toUpperCase().replace(/\s+/g, '_').slice(0, 100);
+            const productItemVal = rawProductItem || 'PANT';
+            const rawPriority =
+              getCellValue(row, 'MD_PRIORITY_LEVEL') ||
+              getCellValue(row, 'MD PRIORITY LEVEL') ||
+              getCellValue(row, 'MD PRIORITY') ||
+              getCellValue(row, 'PRIORITY') ||
+              getCellValue(row, 'PRIORITAS');
+            const priorityVal = normalizePriorityLevel(rawPriority);
             const xFtyDate = parseExcelDate(getCellValue(row, 'X-FTY'));
             const pcdDateVal = parseExcelDate(getCellValue(row, 'PCD DATE') || getCellValue(row, 'PCD'));
             const pldDate = parseExcelDate(getCellValue(row, 'PLD'));
@@ -380,7 +463,7 @@ export default function NewSampleModal({
             const uniqueSampleId = `SMP-${currentYear}-${batchSuffix}-${idx + 1}`;
             const currentTimestamp = new Date(baseBatchTs + idx).toISOString();
 
-            // ---------------- TABLE A: SAMPLE ORDER (15 FIELD) ----------------
+            // ---------------- TABLE A: SAMPLE ORDER ----------------
             const sampleOrderData = {
               sample_id: uniqueSampleId,
               buyer: buyerName,
@@ -391,6 +474,9 @@ export default function NewSampleModal({
               model,
               size,
               status_sample: status,
+              sample_type: sampleTypeVal,
+              product_item: productItemVal,
+              md_priority_level: priorityVal,
               color,
               qty,
               print_embro: hasPrintEmbro,
@@ -460,14 +546,14 @@ export default function NewSampleModal({
               style: style || `STYLE-${idx + 1}`,
               model,
               season: season || null,
-              product_item: 'PANT',
+              product_item: productItemVal,
               color,
               size,
               qty,
               status,
               status_sample: status,
-              sample_type: status,
-              md_priority_level: 2,
+              sample_type: sampleTypeVal,
+              md_priority_level: priorityVal,
               received_sr: receivedSr,
               received_sr_date: receivedSr,
               x_fty_date: xFtyDate,
@@ -635,10 +721,13 @@ export default function NewSampleModal({
       'EMBRO SENT',
       'EMBRO RCVD',
       'MODEL',
+      'PRODUCT_ITEM',
       'SIZE',
+      'SAMPLE_TYPE',
       'Status',
       'COLOUR',
       'QTY',
+      'MD_PRIORITY_LEVEL',
       'Pattern Plan',
       'Pattern Actual',
       'Cut-load Plan',
@@ -674,10 +763,13 @@ export default function NewSampleModal({
         'EMBRO SENT': '',
         'EMBRO RCVD': '',
         'MODEL': 'RUNNING SHORTS',
+        'PRODUCT_ITEM': 'SHORT',
         'SIZE': 'M',
+        'SAMPLE_TYPE': 'FIT',
         'Status': 'CUTTING',
         'COLOUR': 'BLACK',
         'QTY': 2,
+        'MD_PRIORITY_LEVEL': 1,
         'Pattern Plan': '2026-10-20',
         'Pattern Actual': '2026-10-21',
         'Cut-load Plan': '2026-10-22',
@@ -711,10 +803,13 @@ export default function NewSampleModal({
         'EMBRO SENT': '',
         'EMBRO RCVD': '',
         'MODEL': 'TRACK PANT',
+        'PRODUCT_ITEM': 'PANT',
         'SIZE': 'L',
+        'SAMPLE_TYPE': 'PPS',
         'Status': 'DRAFT',
         'COLOUR': 'NAVY',
         'QTY': 3,
+        'MD_PRIORITY_LEVEL': 2,
         'Pattern Plan': '2026-10-21',
         'Pattern Actual': '',
         'Cut-load Plan': '2026-10-23',
@@ -728,6 +823,86 @@ export default function NewSampleModal({
         'Sending Actual': '',
         'Revised Target Date': '',
         'Operator': 'Siti Rahma'
+      },
+      {
+        'BUYER': 'UNIQLO',
+        'X-FTY': '2026-11-15',
+        'PCD DATE': '2026-11-05',
+        'PLD': '2026-11-08',
+        'RECEIVED SR': '2026-10-22',
+        'ACTUAL COMPLETE': '',
+        'RM FABRIC': 'READY',
+        'RM TRIM': 'RECEIVED',
+        'SEASON': 'SS27',
+        'STYLE': 'UQ-CHINO-88',
+        'PRINT/ EMBRO': 'NO',
+        'WASH': 'YES',
+        'BOUNDING': 'NO',
+        'PRINT SENT': '',
+        'PRINT RCVD': '',
+        'EMBRO SENT': '',
+        'EMBRO RCVD': '',
+        'MODEL': 'SLIM CHINO PANT',
+        'PRODUCT_ITEM': 'PANT',
+        'SIZE': 'M',
+        'SAMPLE_TYPE': 'GMT',
+        'Status': 'DRAFT',
+        'COLOUR': 'KHAKI',
+        'QTY': 2,
+        'MD_PRIORITY_LEVEL': 2,
+        'Pattern Plan': '2026-10-22',
+        'Pattern Actual': '',
+        'Cut-load Plan': '2026-10-24',
+        'Cut-load Actual': '',
+        'Sewing Start Plan': '2026-10-26',
+        'Sewing Actual Start': '',
+        'Sewing Actual Finish': '',
+        'Wash-QC Plan': '2026-10-29',
+        'Wash-QC Actual': '',
+        'Sending Plan': '2026-11-01',
+        'Sending Actual': '',
+        'Revised Target Date': '',
+        'Operator': ''
+      },
+      {
+        'BUYER': 'ZARA',
+        'X-FTY': '2026-11-18',
+        'PCD DATE': '2026-11-08',
+        'PLD': '2026-11-10',
+        'RECEIVED SR': '2026-10-23',
+        'ACTUAL COMPLETE': '',
+        'RM FABRIC': 'READY',
+        'RM TRIM': 'RECEIVED',
+        'SEASON': 'SS27',
+        'STYLE': 'ZR-CRG-304',
+        'PRINT/ EMBRO': 'NO',
+        'WASH': 'NO',
+        'BOUNDING': 'YES',
+        'PRINT SENT': '',
+        'PRINT RCVD': '',
+        'EMBRO SENT': '',
+        'EMBRO RCVD': '',
+        'MODEL': 'CARGO TROUSER',
+        'PRODUCT_ITEM': 'PANT',
+        'SIZE': 'S',
+        'SAMPLE_TYPE': 'MA',
+        'Status': 'DRAFT',
+        'COLOUR': 'OLIVE',
+        'QTY': 1,
+        'MD_PRIORITY_LEVEL': 3,
+        'Pattern Plan': '2026-10-23',
+        'Pattern Actual': '',
+        'Cut-load Plan': '2026-10-25',
+        'Cut-load Actual': '',
+        'Sewing Start Plan': '2026-10-27',
+        'Sewing Actual Start': '',
+        'Sewing Actual Finish': '',
+        'Wash-QC Plan': '2026-10-30',
+        'Wash-QC Actual': '',
+        'Sending Plan': '2026-11-02',
+        'Sending Actual': '',
+        'Revised Target Date': '',
+        'Operator': ''
       }
     ];
 
@@ -785,15 +960,20 @@ export default function NewSampleModal({
         r.style.toLowerCase().includes(searchFilter.toLowerCase()) ||
         r.buyer_name.toLowerCase().includes(searchFilter.toLowerCase()) ||
         r.model.toLowerCase().includes(searchFilter.toLowerCase()) ||
+        (r.sample_type && r.sample_type.toLowerCase().includes(searchFilter.toLowerCase())) ||
+        (r.product_item && r.product_item.toLowerCase().includes(searchFilter.toLowerCase())) ||
         (r.season && r.season.toLowerCase().includes(searchFilter.toLowerCase())) ||
         r.color.toLowerCase().includes(searchFilter.toLowerCase());
 
       const rowStatus = r.status_sample || r.status;
       const matchStatus = statusFilter === 'ALL' || rowStatus === statusFilter;
 
-      return matchSearch && matchStatus;
+      const rowType = r.sample_type || r.sample_order?.sample_type;
+      const matchType = sampleTypeFilter === 'ALL' || rowType === sampleTypeFilter;
+
+      return matchSearch && matchStatus && matchType;
     });
-  }, [parsedRows, searchFilter, statusFilter]);
+  }, [parsedRows, searchFilter, statusFilter, sampleTypeFilter]);
 
   const totalPages = Math.ceil(filteredRows.length / pageSize) || 1;
   const paginatedRows = useMemo(() => {
@@ -857,6 +1037,7 @@ export default function NewSampleModal({
 
     const selectedBuyer = buyers.find(b => b.id === buyerId) || buyers[0];
     const selectedType = sampleTypes.find(st => st.type_code === sampleType) || sampleTypes[0];
+    const resolvedSampleType = (selectedType ? selectedType.type_code : sampleType) || '1ST_FIT';
 
     const brandCode = selectedBuyer ? (selectedBuyer.brand_code || selectedBuyer.name.slice(0, 4).toUpperCase()) : 'SMP';
     const currentYear = new Date().getFullYear();
@@ -876,6 +1057,7 @@ export default function NewSampleModal({
       style: style.trim(),
       model: model.trim() || `${brandCode}-${Math.floor(Math.random() * 899 + 100)}`,
       product_item: productItem || 'PANT',
+      sample_type: resolvedSampleType,
       color: color.trim(),
       size,
       qty: Number(qty),
@@ -965,6 +1147,9 @@ export default function NewSampleModal({
         model: model.trim() || `${brandCode}-${Math.floor(Math.random() * 899 + 100)}`,
         size,
         status_sample: 'DRAFT',
+        sample_type: resolvedSampleType,
+        product_item: productItem || 'PANT',
+        md_priority_level: Number(priority) || 2,
         color: color.trim(),
         qty: Number(qty),
         print_embro: hasPrintEmbro,
@@ -1048,12 +1233,14 @@ export default function NewSampleModal({
                     background: dbStatus.dbConnected ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)',
                     color: dbStatus.dbConnected ? 'var(--status-safe)' : 'var(--status-warning)'
                   }}>
-                    {dbStatus.dbConnected ? '● MySQL Connected' : '○ Standalone / Offline'}
+                    {dbStatus.dbConnected
+                      ? (dbStatus.dialect === 'mysql' ? '● MySQL Connected' : '● Supabase PostgreSQL Connected')
+                      : '○ Standalone / Offline'}
                   </span>
                 )}
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                Pilih metode input manual atau upload berkas Excel untuk entry ke 2 tabel database: sample_orders (15 field) & sample_order_details (20 field)
+                Pilih metode input manual atau upload berkas Excel untuk entry ke 2 tabel database: sample_orders (18 field) & sample_order_details (20 field)
               </div>
             </div>
           </div>
@@ -1445,7 +1632,7 @@ export default function NewSampleModal({
                     <Upload size={16} color="var(--primary)" /> Unggah Berkas Order Sample Excel
                   </h4>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                    Mendukung 34 header kolom terstandarisasi (BUYER, X-FTY, PCD DATE, PLD, RECEIVED SR, STYLE, SEASON, Material Gates, Timestamps, Operator).
+                    Mendukung 38 header kolom terstandarisasi termasuk semua field wajib sample_orders (BUYER, RECEIVED SR, STYLE, MODEL, PRODUCT_ITEM, SIZE, SAMPLE_TYPE, Status, COLOUR, QTY, MD_PRIORITY_LEVEL, Material Gates, Timestamps, Operator).
                   </p>
                 </div>
 
@@ -1454,7 +1641,7 @@ export default function NewSampleModal({
                   className="btn-secondary"
                   onClick={handleDownloadTemplate}
                   style={{ fontSize: '0.74rem', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
-                  title="Unduh berkas Excel contoh dengan 34 header lengkap"
+                  title="Unduh berkas Excel contoh dengan 38 header lengkap (termasuk SAMPLE_TYPE: FIT, PPS, GMT, MA; PRODUCT_ITEM; MD_PRIORITY_LEVEL)"
                 >
                   <Download size={14} color="var(--accent-emerald)" /> Unduh Template Excel (.xlsx)
                 </button>
@@ -1712,7 +1899,7 @@ export default function NewSampleModal({
                           color: tablePreviewTab === 'HEADER' ? '#fff' : '#38bdf8',
                           fontWeight: 700
                         }}>
-                          15 Field
+                          18 Field
                         </span>
                       </button>
 
@@ -1772,6 +1959,28 @@ export default function NewSampleModal({
                       </div>
 
                       <select
+                        value={sampleTypeFilter}
+                        onChange={e => { setSampleTypeFilter(e.target.value); setCurrentPage(1); }}
+                        style={{
+                          background: 'var(--bg-primary)',
+                          border: '1px solid var(--border-medium)',
+                          borderRadius: 'var(--radius-md)',
+                          padding: '5px 8px',
+                          fontSize: '0.76rem',
+                          color: 'var(--text-main)',
+                          outline: 'none'
+                        }}
+                      >
+                        <option value="ALL">Semua Type ({parsedRows.length})</option>
+                        {Array.from(new Set(parsedRows.map(r => r.sample_type || r.sample_order?.sample_type).filter(Boolean))).map(tp => {
+                          const count = parsedRows.filter(r => (r.sample_type || r.sample_order?.sample_type) === tp).length;
+                          return (
+                            <option key={tp} value={tp}>{tp.replace(/_/g, ' ')} ({count})</option>
+                          );
+                        })}
+                      </select>
+
+                      <select
                         value={statusFilter}
                         onChange={e => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                         style={{
@@ -1810,7 +2019,7 @@ export default function NewSampleModal({
                     }}>
                       <Database size={15} flexShrink={0} />
                       <div>
-                        <strong>Tabel A: sample_orders (15 Field Header)</strong> — 1.Sample ID, 2.Buyer, 3.Received SR Date, 4.Season, 5.Style, 6.Model, 7.Size, 8.Status Sample, 9.Color, 10.Qty, 11.Print/Embro (Y/N), 12.Washing (Y/N), 13.Bounding (Y/N), 14.Created At, 15.Created By.
+                        <strong>Tabel A: sample_orders (18 Field Header)</strong> — 1.Sample ID, 2.Buyer, 3.Received SR Date, 4.Season, 5.Style, 6.Model, 7.Product Item, 8.Size, 9.Sample Type (FIT/PPS/GMT/MA), 10.Status Sample, 11.Color, 12.Qty, 13.MD Priority, 14.Print/Embro (Y/N), 15.Washing (Y/N), 16.Bounding (Y/N), 17.Created At, 18.Created By.
                       </div>
                     </div>
                   ) : tablePreviewTab === 'DETAIL' ? (
@@ -1844,7 +2053,7 @@ export default function NewSampleModal({
                     }}>
                       <Info size={15} color="var(--primary)" flexShrink={0} />
                       <div>
-                        <strong>Preview Gabungan Seluruh Kolom</strong> — Data otomatis dipisahkan ke <strong>table sample_orders (15 field)</strong> dan <strong>table sample_order_details (20 field berelasi)</strong> saat dikirim ke database.
+                        <strong>Preview Gabungan Seluruh Kolom</strong> — Data otomatis dipisahkan ke <strong>table sample_orders (18 field)</strong> dan <strong>table sample_order_details (20 field berelasi)</strong> saat dikirim ke database.
                       </div>
                     </div>
                   )}
@@ -1893,15 +2102,18 @@ export default function NewSampleModal({
                           <th style={{ padding: '8px 10px' }}>4. Season</th>
                           <th style={{ padding: '8px 12px' }}>5. Style</th>
                           <th style={{ padding: '8px 12px' }}>6. Model</th>
-                          <th style={{ padding: '8px 10px' }}>7. Size</th>
-                          <th style={{ padding: '8px 12px' }}>8. Status Sample</th>
-                          <th style={{ padding: '8px 10px' }}>9. Color</th>
-                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>10. Qty</th>
-                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>11. Print/Embro</th>
-                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>12. Washing</th>
-                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>13. Bounding</th>
-                          <th style={{ padding: '8px 12px' }}>14. Created At</th>
-                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>15. Created By</th>
+                          <th style={{ padding: '8px 10px' }}>7. Product Item</th>
+                          <th style={{ padding: '8px 10px' }}>8. Size</th>
+                          <th style={{ padding: '8px 12px' }}>9. Sample Type</th>
+                          <th style={{ padding: '8px 12px' }}>10. Status Sample</th>
+                          <th style={{ padding: '8px 10px' }}>11. Color</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>12. Qty</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>13. Priority</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>14. Print/Embro</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>15. Washing</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>16. Bounding</th>
+                          <th style={{ padding: '8px 12px' }}>17. Created At</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>18. Created By</th>
                           <th style={{ padding: '8px 10px', textAlign: 'center' }}>Aksi</th>
                         </tr>
                       ) : tablePreviewTab === 'DETAIL' ? (
@@ -1932,10 +2144,13 @@ export default function NewSampleModal({
                       ) : (
                         <tr style={{ borderBottom: '1px solid var(--border-medium)', color: 'var(--text-muted)' }}>
                           <th style={{ padding: '8px 10px', width: 36, textAlign: 'center' }}>#</th>
+                          <th style={{ padding: '8px 12px' }}>Sample Type</th>
                           <th style={{ padding: '8px 12px' }}>Status</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'center' }}>Priority</th>
                           <th style={{ padding: '8px 12px' }}>Buyer</th>
                           <th style={{ padding: '8px 12px' }}>Style</th>
                           <th style={{ padding: '8px 12px' }}>Model</th>
+                          <th style={{ padding: '8px 10px' }}>Item</th>
                           <th style={{ padding: '8px 10px' }}>Season</th>
                           <th style={{ padding: '8px 10px' }}>Size / Warna</th>
                           <th style={{ padding: '8px 10px', textAlign: 'center' }}>Qty</th>
@@ -1999,8 +2214,25 @@ export default function NewSampleModal({
                                 <td style={{ padding: '8px 12px', color: 'var(--text-muted)' }}>
                                   {orderHdr.model || '-'}
                                 </td>
+                                <td style={{ padding: '8px 10px', fontWeight: 700, color: 'var(--primary)' }}>
+                                  {orderHdr.product_item || r.product_item || 'PANT'}
+                                </td>
                                 <td style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--text-main)' }}>
                                   {orderHdr.size}
+                                </td>
+                                <td style={{ padding: '8px 12px' }}>
+                                  <span style={{
+                                    display: 'inline-block',
+                                    padding: '2px 8px',
+                                    borderRadius: 'var(--radius-full)',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    background: 'rgba(99, 102, 241, 0.16)',
+                                    color: '#a5b4fc',
+                                    border: '1px solid rgba(99, 102, 241, 0.35)'
+                                  }}>
+                                    {(orderHdr.sample_type || r.sample_type || '1ST_FIT').replace(/_/g, ' ')}
+                                  </span>
                                 </td>
                                 <td style={{ padding: '8px 12px' }}>
                                   <span style={{ 
@@ -2021,6 +2253,11 @@ export default function NewSampleModal({
                                 </td>
                                 <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 700, color: 'var(--accent-emerald)' }}>
                                   {orderHdr.qty}
+                                </td>
+                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                  <span className={`priority-chip p${orderHdr.md_priority_level || r.md_priority_level || 2}`}>
+                                    P{orderHdr.md_priority_level || r.md_priority_level || 2}
+                                  </span>
                                 </td>
                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
                                   {orderHdr.print_embro ? (
@@ -2137,6 +2374,20 @@ export default function NewSampleModal({
                               /* Combined Operational Columns */
                               <>
                                 <td style={{ padding: '8px 12px' }}>
+                                  <span style={{
+                                    display: 'inline-block',
+                                    padding: '2px 8px',
+                                    borderRadius: 'var(--radius-full)',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    background: 'rgba(99, 102, 241, 0.16)',
+                                    color: '#a5b4fc',
+                                    border: '1px solid rgba(99, 102, 241, 0.35)'
+                                  }}>
+                                    {(r.sample_type || '1ST_FIT').replace(/_/g, ' ')}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '8px 12px' }}>
                                   <span style={{ 
                                     display: 'inline-block',
                                     padding: '2px 8px', 
@@ -2150,6 +2401,11 @@ export default function NewSampleModal({
                                     {r.status}
                                   </span>
                                 </td>
+                                <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                                  <span className={`priority-chip p${r.md_priority_level || 2}`}>
+                                    P{r.md_priority_level || 2}
+                                  </span>
+                                </td>
                                 <td style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--text-main)' }}>
                                   {r.buyer_name}
                                 </td>
@@ -2158,6 +2414,9 @@ export default function NewSampleModal({
                                 </td>
                                 <td style={{ padding: '8px 12px', color: 'var(--text-muted)' }}>
                                   {r.model || '-'}
+                                </td>
+                                <td style={{ padding: '8px 10px', fontWeight: 700, color: 'var(--primary)' }}>
+                                  {r.product_item || 'PANT'}
                                 </td>
                                 <td style={{ padding: '8px 10px', color: 'var(--text-dim)' }}>
                                   {r.season || '-'}
@@ -2358,7 +2617,7 @@ export default function NewSampleModal({
             }}>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Database size={14} color="var(--primary)" />
-                <span>Data otomatis dipisahkan ke 2 tabel database: table <strong>sample_orders</strong> (15 field header) & table <strong>sample_order_details</strong> (20 field detail milestone).</span>
+                <span>Data otomatis dipisahkan ke 2 tabel database: table <strong>sample_orders</strong> (18 field header) & table <strong>sample_order_details</strong> (20 field detail milestone).</span>
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>

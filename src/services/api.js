@@ -100,6 +100,7 @@ export const fetchSampleTypes = () => fetchList('/sample-types');
 export const createSampleType = (typeData) => sendRequest('/sample-types', 'POST', typeData);
 export const updateSampleType = (id, typeData) => sendRequest(`/sample-types/${id}`, 'PUT', typeData);
 export const deleteSampleType = (id) => sendRequest(`/sample-types/${id}`, 'DELETE');
+export const seedDefaultSampleTypes = () => sendRequest('/sample-types/seed-default', 'POST', {});
 
 // ---------------- MASTER UKURAN / SIZES ----------------
 export const fetchSizes = () => fetchList('/sizes');

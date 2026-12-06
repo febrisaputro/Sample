@@ -3,6 +3,20 @@ import { query, isPostgres } from '../db.js';
 
 const router = express.Router();
 
+const DEFAULT_SAMPLE_TYPES = [
+  { id: 'ST-FIT', type_code: 'FIT', type_name: 'Fit Sample', description: 'Sample evaluasi fitting ukuran & siluet garment' },
+  { id: 'ST-1ST-FIT', type_code: '1ST_FIT', type_name: '1st Fit Sample', description: 'Sample fitting tahap pertama ke buyer' },
+  { id: 'ST-2ND-FIT', type_code: '2ND_FIT', type_name: '2nd Fit Sample', description: 'Sample revisi fitting tahap kedua' },
+  { id: 'ST-PPS', type_code: 'PPS', type_name: 'Pre-Production Sample (PPS)', description: 'Sample persetujuan final sebelum produksi massal' },
+  { id: 'ST-GMT', type_code: 'GMT', type_name: 'Garment Test', description: 'Sample untuk pengujian lab & ketahanan garment (GMT)' },
+  { id: 'ST-MA', type_code: 'MA', type_name: 'MA Sample', description: 'Sample MA sesuai instruksi buyer / MD' },
+  { id: 'ST-PROTO', type_code: 'PROTO', type_name: 'Proto Sample', description: 'Sample pengembangan awal konstruksi & desain' },
+  { id: 'ST-LR', type_code: 'LR', type_name: 'Line Review (LR)', description: 'Sample untuk presentasi line review buyer' },
+  { id: 'ST-SMS', type_code: 'SMS', type_name: 'Salesman Sample (SMS)', description: 'Sample showroom & tim sales buyer' },
+  { id: 'ST-PHS', type_code: 'PHS', type_name: 'Photo Shoot Sample (PHS)', description: 'Sample keperluan pemotretan katalog / e-commerce' },
+  { id: 'ST-TOP', type_code: 'TOP', type_name: 'Top of Production (TOP)', description: 'Sample perwakilan hasil produksi awal lini' }
+];
+
 let tableChecked = false;
 async function ensureTableExists() {
   if (tableChecked) return;
@@ -112,7 +126,7 @@ router.delete('/:id', async (req, res) => {
     const [typeRow] = await query('SELECT type_code FROM sample_types WHERE id = ?', [id]);
     if (typeRow) {
       const inUse = await query('SELECT COUNT(*) as count FROM sample_orders WHERE sample_type = ?', [typeRow.type_code]);
-      if (inUse[0]?.count > 0) {
+      if (Number(inUse[0]?.count) > 0) {
         return res.status(400).json({
           success: false,
           error: `Jenis sample tidak dapat dihapus karena sedang digunakan oleh ${inUse[0].count} sample order.`
@@ -122,6 +136,34 @@ router.delete('/:id', async (req, res) => {
 
     await query('DELETE FROM sample_types WHERE id = ?', [id]);
     res.json({ success: true, message: 'Jenis sample berhasil dihapus' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/sample-types/seed-default
+router.post('/seed-default', async (req, res) => {
+  try {
+    await ensureTableExists();
+    let insertedCount = 0;
+
+    for (const item of DEFAULT_SAMPLE_TYPES) {
+      const existing = await query('SELECT id FROM sample_types WHERE type_code = ?', [item.type_code]);
+      if (!existing || existing.length === 0) {
+        await query(
+          'INSERT INTO sample_types (id, type_code, type_name, description) VALUES (?, ?, ?, ?)',
+          [item.id, item.type_code, item.type_name, item.description]
+        );
+        insertedCount++;
+      }
+    }
+
+    const all = await query('SELECT * FROM sample_types ORDER BY type_name ASC');
+    res.json({
+      success: true,
+      message: `Berhasil memuat ${insertedCount} jenis sample standar ke database`,
+      data: all
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

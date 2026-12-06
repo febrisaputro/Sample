@@ -102,6 +102,7 @@ import {
   createSampleType,
   updateSampleType,
   deleteSampleType,
+  seedDefaultSampleTypes,
   fetchSizes,
   createSize,
   updateSize,
@@ -840,7 +841,15 @@ export default function App() {
     let result = { success: true };
     if (dbStatus.online && dbStatus.dbConnected) {
       result = await saveBulkSampleOrders(newSamples);
-      const liveOrders = await fetchSampleOrders();
+      const [liveOrders, liveBuyers, liveTypes, liveItems] = await Promise.all([
+        fetchSampleOrders(),
+        fetchBuyers(),
+        fetchSampleTypes(),
+        fetchProductItems()
+      ]);
+      if (liveBuyers !== null) setBuyers(liveBuyers);
+      if (liveTypes !== null) setSampleTypes(liveTypes);
+      if (liveItems !== null) setProductItems(liveItems);
       if (liveOrders !== null) {
         setSampleOrders(liveOrders);
       } else {
@@ -1017,6 +1026,21 @@ export default function App() {
       }
     }
     setSampleTypes(prev => prev.filter(st => st.id !== id));
+  };
+
+  const handleSeedDefaultSampleTypes = async () => {
+    if (dbStatus.online && dbStatus.dbConnected) {
+      const res = await seedDefaultSampleTypes();
+      if (res && res.success) {
+        if (res.data) setSampleTypes(res.data);
+        alert(res.message || 'Daftar jenis sample standar berhasil dimuat ke database.');
+      } else {
+        alert(res?.error || 'Gagal memuat jenis sample standar');
+      }
+    } else {
+      setSampleTypes(DEMO_SAMPLE_TYPES);
+      alert('Mode Offline: Memuat preset jenis sample standar.');
+    }
   };
 
   const handleSaveSize = async (sizeData, id = null) => {
@@ -2020,6 +2044,7 @@ export default function App() {
               onSeedDefaultBuyers={handleSeedDefaultBuyers}
               onSaveSampleType={handleSaveSampleType}
               onDeleteSampleType={handleDeleteSampleType}
+              onSeedDefaultSampleTypes={handleSeedDefaultSampleTypes}
               onSaveSize={handleSaveSize}
               onDeleteSize={handleDeleteSize}
               onSeedDefaultSizes={handleSeedDefaultSizes}

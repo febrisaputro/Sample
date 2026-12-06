@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Barcode, Lock, Mail, Eye, EyeOff, LogIn, UserPlus, AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 
@@ -10,6 +10,23 @@ export default function AuthGate() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const authError =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+
+    if (authError) {
+      setErrorMsg(authError);
+      const cleanUrl = `${window.location.pathname}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -39,9 +56,11 @@ export default function AuthGate() {
             : error.message);
         }
       } else {
+        const emailRedirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
-          password
+          password,
+          options: emailRedirectTo ? { emailRedirectTo } : undefined
         });
         if (error) {
           setErrorMsg(error.message);
