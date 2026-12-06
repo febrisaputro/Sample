@@ -126,89 +126,8 @@ export const REQUIRED_COLUMNS_CONFIG = [
   }
 ];
 
-// Preset data mock awal jika database offline
-export const INITIAL_PRE_PRODUCTION_DATA = [
-  {
-    id: 'PP-PO-882101',
-    buyer: 'UNIQLO (Fast Retailing)',
-    division: 'Men Casual Bottom',
-    season: 'SS 2026',
-    style_number: 'UQ-CHINO-01',
-    product: 'PANT',
-    po_number: 'PO-882101',
-    description: 'Men Slim Fit Chino Stretch Twill Pants',
-    wash_type: 'Enzyme Soft Wash',
-    order_qty: 12500,
-    x_fty_date: '2026-05-15',
-    pp_sample_status: 'APPROVED',
-    notes: 'Approved with minor comment on back pocket flap',
-    remarks: '1st FIT dikirim via DHL tgl 28 Feb, 2nd FIT approved tgl 24 Mar'
-  },
-  {
-    id: 'PP-PO-882102',
-    buyer: 'ZARA (Inditex Group)',
-    division: 'TRF Women',
-    season: 'SS 2026',
-    style_number: 'ZR-BERM-202',
-    product: 'SHORT',
-    po_number: 'PO-882102',
-    description: 'High Waist Denim Bermuda Short with Raw Hem',
-    wash_type: 'Bleach Stone Wash + Tinting',
-    order_qty: 8400,
-    x_fty_date: '2026-04-28',
-    pp_sample_status: 'SUBMITTED',
-    notes: 'Sample sent to Madrid office, waiting confirmation',
-    remarks: 'Resample 2nd FIT dikirim ke Madrid office, menunggu konfirmasi final'
-  },
-  {
-    id: 'PP-PO-882103',
-    buyer: 'H&M (Hennes & Mauritz)',
-    division: 'Divided Blue',
-    season: 'FW 2026',
-    style_number: 'HM-TRUCK-88',
-    product: 'JACKET',
-    po_number: 'PO-882103',
-    description: 'Oversized Denim Trucker Jacket Heavy Vintage',
-    wash_type: 'Vintage Heavy Wash',
-    order_qty: 6200,
-    x_fty_date: '2026-06-10',
-    pp_sample_status: 'PENDING',
-    notes: 'Fabric arriving next week, pattern ready',
-    remarks: 'Kain heavy vintage dijadwalkan tiba minggu depan, pola master siap'
-  },
-  {
-    id: 'PP-PO-882104',
-    buyer: 'LEVI STRAUSS & CO',
-    division: 'Core Denim',
-    season: 'SS 2026',
-    style_number: 'LS-501-RIGID',
-    product: 'PANT',
-    po_number: 'PO-882104',
-    description: '501 Straight Leg 14oz Rigid Indigo Denim',
-    wash_type: 'Dark Resin Rinse Wash',
-    order_qty: 25000,
-    x_fty_date: '2026-05-02',
-    pp_sample_status: 'SUBMITTED',
-    notes: 'Wash standard matched, shrinkage test approved',
-    remarks: 'Standard wash tercapai, laporan shrinkage approved by Levi SF'
-  },
-  {
-    id: 'PP-PO-882105',
-    buyer: 'NIKE Apparel',
-    division: 'Athletic Wear',
-    season: 'SS 2026',
-    style_number: 'NK-DFIT-09',
-    product: 'SHORT',
-    po_number: 'PO-882105',
-    description: 'Dri-FIT French Terry Active Training Short',
-    wash_type: 'Silicone Wash Non-Denim',
-    order_qty: 15000,
-    x_fty_date: '2026-04-20',
-    pp_sample_status: 'APPROVED',
-    notes: 'Bulk production starting next batch',
-    remarks: 'Bulk production scheduled batch 1 dimulai akhir bulan'
-  }
-];
+// Tidak menggunakan data dummy: data diambil langsung dari database Supabase (pre_production_orders)
+export const INITIAL_PRE_PRODUCTION_DATA = [];
 
 // Helper kalkulasi kalender murni (Pure Calendar Days - BUKAN hari kerja pabrik)
 export const subtractCalendarDays = (dateStr, days) => {
@@ -238,15 +157,15 @@ export default function PreProductionFollowUp({
   onSaveSingleOrder,
   onDeleteOrder,
   onClearOrders,
+  onRefreshOrders,
   onSaveBuyerFeedback
 }) {
-  const [dataList, setDataList] = useState(preProductionOrders.length > 0 ? preProductionOrders : INITIAL_PRE_PRODUCTION_DATA);
+  const [dataList, setDataList] = useState(Array.isArray(preProductionOrders) ? preProductionOrders : []);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Sync when prop updates
+  // Selalu sinkronkan dengan data live dari Supabase (termasuk saat tabel kosong [])
   React.useEffect(() => {
-    if (preProductionOrders && preProductionOrders.length > 0) {
-      setDataList(preProductionOrders);
-    }
+    setDataList(Array.isArray(preProductionOrders) ? preProductionOrders : []);
   }, [preProductionOrders]);
 
   // UI state
@@ -1039,15 +958,15 @@ export default function PreProductionFollowUp({
   const handleOpenNew = () => {
     setEditingItem({
       id: `PP-${Date.now().toString().slice(-6)}`,
-      buyer: uniqueBuyers[0] || 'UNIQLO (Fast Retailing)',
-      division: 'Casual',
-      season: 'SS 2026',
-      style_number: 'ST-001',
-      product: 'PANT',
-      po_number: `PO-${Date.now().toString().slice(-4)}`,
+      buyer: uniqueBuyers[0] || '',
+      division: '',
+      season: '',
+      style_number: '',
+      product: '',
+      po_number: '',
       description: '',
-      wash_type: 'Regular Wash',
-      order_qty: 1000,
+      wash_type: '',
+      order_qty: 0,
       x_fty_date: new Date().toISOString().split('T')[0],
       pp_sample_status: 'PENDING',
       notes: '',
@@ -1089,6 +1008,28 @@ export default function PreProductionFollowUp({
         await onDeleteOrder(id);
       }
       setDataList(prev => prev.filter(p => p.id !== id));
+    }
+  };
+
+  // Refresh live data dari Supabase
+  const handleRefreshFromDb = async () => {
+    if (!onRefreshOrders || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await onRefreshOrders();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  // Hapus seluruh data Pre-production di Supabase
+  const handleClearAllRows = async () => {
+    if (dataList.length === 0) return;
+    if (confirm(`Hapus SELURUH ${dataList.length} data Pre-production PO dari database Supabase? Tindakan ini tidak bisa dibatalkan.`)) {
+      if (onClearOrders) {
+        await onClearOrders();
+      }
+      setDataList([]);
     }
   };
 
@@ -1171,6 +1112,31 @@ export default function PreProductionFollowUp({
             <Plus size={15} />
             <span>Tambah PO</span>
           </button>
+
+          {onRefreshOrders && (
+            <button
+              className="btn-secondary"
+              onClick={handleRefreshFromDb}
+              disabled={isRefreshing}
+              title="Muat ulang data terbaru dari Supabase"
+              style={{ fontSize: '0.8rem', padding: '8px 12px' }}
+            >
+              {isRefreshing ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+              <span>{isRefreshing ? 'Memuat...' : 'Refresh DB'}</span>
+            </button>
+          )}
+
+          {onClearOrders && dataList.length > 0 && (
+            <button
+              className="btn-secondary"
+              onClick={handleClearAllRows}
+              title="Kosongkan semua data Pre-production di database Supabase"
+              style={{ fontSize: '0.8rem', padding: '8px 12px', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+            >
+              <Trash2 size={15} />
+              <span>Hapus Semua</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1581,7 +1547,7 @@ export default function PreProductionFollowUp({
                   <td colSpan={28} style={{ textAlign: 'center', padding: '50px 20px', color: 'var(--text-muted)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                       <AlertCircle size={28} color="var(--text-dim)" />
-                      <span>Tidak ada data Pre-production yang sesuai dengan filter atau belum ada berkas Excel yang diunggah.</span>
+                      <span>Belum ada data Pre-production PO di database Supabase (atau tidak ada baris yang cocok dengan filter).</span>
                       <button 
                         className="btn-secondary" 
                         onClick={() => fileInputRef.current?.click()}

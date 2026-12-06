@@ -77,7 +77,7 @@ import AutoPlanningEngine from './components/AutoPlanningEngine';
 import PlanningSimulationView from './components/PlanningSimulationView';
 import MaterialReadinessGate from './components/MaterialReadinessGate';
 import QcInspectionSuite from './components/QcInspectionSuite';
-import PreProductionFollowUp, { INITIAL_PRE_PRODUCTION_DATA } from './components/PreProductionFollowUp';
+import PreProductionFollowUp from './components/PreProductionFollowUp';
 import BuyerFeedbackManager from './components/BuyerFeedbackManager';
 import OperatorWorkforce from './components/OperatorWorkforce';
 import ScannerModal from './components/ScannerModal';
@@ -169,7 +169,7 @@ export default function App() {
   const [inspections, setInspections] = useState(DEMO_MODE ? DEMO_QC_INSPECTIONS : INITIAL_QC_INSPECTIONS);
   const [buyerFeedbacks, setBuyerFeedbacks] = useState(DEMO_MODE ? DEMO_BUYER_FEEDBACKS : INITIAL_BUYER_FEEDBACKS);
   const [scanLogs, setScanLogs] = useState(DEMO_MODE ? DEMO_SCAN_LOGS : INITIAL_SCAN_LOGS);
-  const [preProductionOrders, setPreProductionOrders] = useState(DEMO_MODE ? DEMO_PRE_PRODUCTION_ORDERS : INITIAL_PRE_PRODUCTION_DATA);
+  const [preProductionOrders, setPreProductionOrders] = useState(DEMO_MODE ? DEMO_PRE_PRODUCTION_ORDERS : []);
 
   // Backend Health & Auth States
   const [dbStatus, setDbStatus] = useState({ online: false, dbConnected: false, demo: DEMO_MODE, dialect: 'postgres' });
@@ -1530,6 +1530,25 @@ export default function App() {
     setPreProductionOrders([]);
   };
 
+  const handleRefreshPreProductionOrders = async () => {
+    if (DEMO_MODE) return;
+    if (dbStatus.online && dbStatus.dbConnected) {
+      const livePreProd = await fetchPreProductionOrders();
+      if (livePreProd !== null) {
+        setPreProductionOrders(livePreProd);
+      }
+    }
+  };
+
+  // Sinkronkan ulang data Pre-production dari Supabase saat tab dibuka
+  React.useEffect(() => {
+    if (activeTab === 'PRE_PRODUCTION' && !DEMO_MODE && dbStatus.online && dbStatus.dbConnected) {
+      fetchPreProductionOrders().then((livePreProd) => {
+        if (livePreProd !== null) setPreProductionOrders(livePreProd);
+      });
+    }
+  }, [activeTab, dbStatus.online, dbStatus.dbConnected]);
+
   // Buyer Feedback Actions
   const handleSaveBuyerFeedback = async (feedbackData, id = null) => {
     if (id) {
@@ -1987,6 +2006,7 @@ export default function App() {
               onSaveSingleOrder={handleSaveSinglePreProductionOrder}
               onDeleteOrder={handleDeletePreProductionOrder}
               onClearOrders={handleClearPreProductionOrders}
+              onRefreshOrders={handleRefreshPreProductionOrders}
               onSaveBuyerFeedback={handleSaveBuyerFeedback}
             />
           )}
