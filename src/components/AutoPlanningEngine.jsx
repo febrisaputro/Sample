@@ -36,6 +36,8 @@ import {
   isSamplePendingSubmit,
   getAvailableOperatorsCount,
   getEffectiveOperatorCapacity,
+  extractSampleOperatorNames,
+  cleanPlanDateStr,
   formatDateKey,
   formatShortDateWithDay
 } from '../utils/workingDays';
@@ -91,8 +93,14 @@ export default function AutoPlanningEngine({
     useCustom: false,
     ops: 1,
     prod: 1.5,
-    manualDays: 4
+    manualDays: 4,
+    assignedOperators: [],
+    customOperatorInput: ''
   });
+
+  // Helper: tanggal Setting Start efektif (prioritas manual setting_start_date, fallback actual_sewing_start)
+  const getEffectiveSavedStart = (sample) =>
+    cleanPlanDateStr(sample?.setting_start_date) || cleanPlanDateStr(sample?.actual_sewing_start) || '';
 
   // Quick edit due date modal
   const [quickEditSample, setQuickEditSample] = useState(null);
@@ -133,16 +141,52 @@ export default function AutoPlanningEngine({
     setCurrentMonth(today.getMonth());
   };
 
-  // Open sewing parameter configuration modal
+  // Open sewing parameter configuration modal (pre-fill operator dari tabel sample_orders)
   const handleOpenSewingModal = (sample) => {
     setSewingModalSample(sample);
     const isCustom = Boolean(sample.use_custom_sewing);
+    const opInfo = extractSampleOperatorNames(sample, operators);
+    const initialOps = isCustom
+      ? Math.max(1, Number(sample.sewing_operators || sample.allocated_operators || opInfo.count || 1))
+      : Math.max(1, opInfo.count || 1);
     setSewingForm({
       useCustom: isCustom,
-      // Default: 1 operator. Custom: manual ops
-      ops: isCustom ? Math.max(1, Number(sample.sewing_operators || sample.allocated_operators || 1)) : 1,
+      ops: initialOps,
       prod: Number(sample.sewing_productivity || sample.target_productivity_per_op_day || 1.5),
-      manualDays: 4 // Ketentuan: Default lama sewing 4 hari
+      manualDays: 4, // Ketentuan: Default lama sewing 4 hari
+      assignedOperators: opInfo.names,
+      customOperatorInput: ''
+    });
+  };
+
+  const handleToggleSewingOperator = (opName) => {
+    const cleanName = String(opName || '').trim();
+    if (!cleanName) return;
+    setSewingForm(prev => {
+      const exists = prev.assignedOperators.some(n => n.toLowerCase() === cleanName.toLowerCase());
+      const nextAssigned = exists
+        ? prev.assignedOperators.filter(n => n.toLowerCase() !== cleanName.toLowerCase())
+        : [...prev.assignedOperators, cleanName];
+      return {
+        ...prev,
+        assignedOperators: nextAssigned,
+        ops: nextAssigned.length > 0 ? nextAssigned.length : prev.ops
+      };
+    });
+  };
+
+  const handleAddCustomSewingOperator = () => {
+    const cleanName = String(sewingForm.customOperatorInput || '').trim();
+    if (!cleanName) return;
+    setSewingForm(prev => {
+      const exists = prev.assignedOperators.some(n => n.toLowerCase() === cleanName.toLowerCase());
+      const nextAssigned = exists ? prev.assignedOperators : [...prev.assignedOperators, cleanName];
+      return {
+        ...prev,
+        assignedOperators: nextAssigned,
+        ops: nextAssigned.length > 0 ? nextAssigned.length : prev.ops,
+        customOperatorInput: ''
+      };
     });
   };
 
@@ -190,7 +234,7 @@ export default function AutoPlanningEngine({
   // Input Setting Start hanya mengubah draft (belum dihitung ulang sampai tombol Replan diklik)
   const handleSettingStartInputChange = (sample, rawVal) => {
     const sampleId = sample.sample_id;
-    const savedVal = sample.setting_start_date || '';
+    const savedVal = getEffectiveSavedStart(sample);
     const nextVal = rawVal || '';
     if (nextVal === savedVal) {
       clearSettingStartDraft(sampleId);
@@ -215,7 +259,7 @@ export default function AutoPlanningEngine({
     return Object.keys(settingStartDrafts).filter(id => {
       const sample = fleetOrdersSource.find(s => s.sample_id === id);
       if (!sample) return false;
-      return (sample.setting_start_date || '') !== settingStartDrafts[id];
+      return getEffectiveSavedStart(sample) !== settingStartDrafts[id];
     });
   }, [settingStartDrafts, fleetOrdersSource]);
 
@@ -286,18 +330,30 @@ export default function AutoPlanningEngine({
     return () => clearTimeout(t);
   }, [replanResultMsg]);
 
-  // Save sewing parameter configuration
+  // Save sewing parameter configuration & assigned operator(s)
   const handleSaveSewingConfig = (e) => {
     e.preventDefault();
     if (!sewingModalSample) return;
 
     const qty = Number(sewingModalSample.qty) || 1;
     const isCustom = Boolean(sewingForm.useCustom);
+    const assignedNames = Array.isArray(sewingForm.assignedOperators) ? sewingForm.assignedOperators : [];
+    const assignedAssignments = assignedNames.map(name => {
+      const matched = operators.find(o => o.name && o.name.toLowerCase() === name.toLowerCase());
+      return {
+        operator_id: matched?.operator_id || matched?.id || null,
+        name: matched?.name || name,
+        operator_name: matched?.name || name
+      };
+    });
+    const operatorNameStr = assignedNames.length > 0 ? assignedNames.join(', ') : null;
 
     // Ketentuan:
-    // Default: 4 hari kerja, 1 operator.
+    // Default: 4 hari kerja, jumlah operator mengikuti operator yang sudah di-assign (min 1).
     // Formula: ops diset secara manual, durasi = ceil(qty / (ops * prod)).
-    const ops = isCustom ? Math.max(1, Number(sewingForm.ops) || 1) : 1;
+    const ops = isCustom
+      ? Math.max(1, Number(sewingForm.ops) || assignedNames.length || 1)
+      : Math.max(1, assignedNames.length || 1);
     const prod = Math.max(0.1, Number(sewingForm.prod) || 1.5);
     const calculatedDays = Math.max(1, Math.ceil(qty / (ops * prod)));
     const finalSewingDays = isCustom ? calculatedDays : 4;
@@ -305,6 +361,9 @@ export default function AutoPlanningEngine({
     // Recompute schedule with new parameter & operator capacity
     const updatedMock = {
       ...sewingModalSample,
+      operator_name: operatorNameStr,
+      operator_count: assignedNames.length,
+      operator_assignments: assignedAssignments,
       use_custom_sewing: isCustom,
       sewing_operators: ops,
       sewing_productivity: prod,
@@ -318,6 +377,9 @@ export default function AutoPlanningEngine({
     const newSchedule = schedulesMap[sewingModalSample.sample_id] || calculateSampleSchedule(updatedMock, holidays);
 
     onUpdatePlanning(sewingModalSample.sample_id, {
+      operator_name: operatorNameStr,
+      operator_count: assignedNames.length,
+      operator_assignments: assignedAssignments,
       use_custom_sewing: isCustom,
       sewing_operators: ops,
       sewing_productivity: prod,
@@ -1066,44 +1128,81 @@ export default function AutoPlanningEngine({
                         </span>
                       </td>
 
-                      {/* Column 4: Sewing Setting Button */}
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenSewingModal(sample)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            width: '100%',
-                            padding: '4px 8px',
-                            background: 'var(--bg-input)',
-                            border: '1px solid var(--border-subtle)',
-                            borderRadius: 'var(--radius-sm)',
-                            cursor: 'pointer',
-                            fontSize: '0.72rem',
-                            color: 'var(--text-normal)'
-                          }}
-                          title="Klik untuk ubah jumlah operator & produktivitas jahit"
-                        >
-                          <div>
-                            <div style={{ fontWeight: 700, color: 'var(--accent-amber)' }}>
-                              {schedule.sewingDurationDays} Hari Jahit
-                            </div>
-                            <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>
-                              {schedule.sewingOps} Op • {schedule.sewingProd}/d
-                            </div>
-                          </div>
-                          <Edit2 size={13} color="var(--primary)" />
-                        </button>
-                      </td>
-
-                      {/* Column 5: Setting Start (Optional DB-persisted manual sewing start date) */}
+                      {/* Column 4: Sewing Setting Button (langsung menampilkan operator dari sample_orders) */}
                       <td>
                         {(() => {
+                          const assignedOpInfo = extractSampleOperatorNames(sample, operators);
+                          const hasAssignedOp = assignedOpInfo.names.length > 0;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSewingModal(sample)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                                width: '100%',
+                                padding: '5px 8px',
+                                background: hasAssignedOp ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-input)',
+                                border: hasAssignedOp ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid var(--border-subtle)',
+                                borderRadius: 'var(--radius-sm)',
+                                cursor: 'pointer',
+                                fontSize: '0.72rem',
+                                color: 'var(--text-normal)',
+                                textAlign: 'left'
+                              }}
+                              title={
+                                hasAssignedOp
+                                  ? `Operator: ${assignedOpInfo.names.join(', ')} • Klik untuk ubah operator / parameter jahit`
+                                  : 'Klik untuk pilih operator & ubah parameter jahit'
+                              }
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontWeight: 700, color: 'var(--accent-amber)' }}>
+                                  {schedule.sewingDurationDays} Hari Jahit
+                                </div>
+                                <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>
+                                  {schedule.sewingOps} Op • {schedule.sewingProd}/d
+                                </div>
+                                {hasAssignedOp ? (
+                                  <div
+                                    style={{
+                                      fontSize: '0.65rem',
+                                      fontWeight: 700,
+                                      color: '#34d399',
+                                      marginTop: 2,
+                                      whiteSpace: 'nowrap',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis'
+                                    }}
+                                  >
+                                    👤 {assignedOpInfo.names.join(', ')}
+                                  </div>
+                                ) : (
+                                  <div style={{ fontSize: '0.61rem', color: 'var(--text-dim)', marginTop: 2, opacity: 0.7 }}>
+                                    Belum ada operator
+                                  </div>
+                                )}
+                              </div>
+                              <Edit2 size={13} color="var(--primary)" style={{ flexShrink: 0 }} />
+                            </button>
+                          );
+                        })()}
+                      </td>
+
+                      {/* Column 5: Setting Start (Prioritas manual setting_start_date, otomatis terisi dari actual_sewing_start jika sudah ada) */}
+                      <td>
+                        {(() => {
+                          const savedManualStart = cleanPlanDateStr(sample.setting_start_date) || '';
+                          const savedActualStart = cleanPlanDateStr(sample.actual_sewing_start) || '';
+                          const savedEffectiveStart = savedManualStart || savedActualStart;
+                          const isUsingActualStart = Boolean(
+                            savedActualStart && (!savedManualStart || savedManualStart === savedActualStart)
+                          );
                           const draftVal = settingStartDrafts[sample.sample_id];
-                          const hasDraft = draftVal !== undefined && draftVal !== (sample.setting_start_date || '');
-                          const displayVal = draftVal !== undefined ? draftVal : (sample.setting_start_date || '');
+                          const hasDraft = draftVal !== undefined && draftVal !== savedEffectiveStart;
+                          const displayVal = draftVal !== undefined ? draftVal : savedEffectiveStart;
                           const hasActiveValue = Boolean(displayVal);
 
                           return (
@@ -1116,9 +1215,11 @@ export default function AutoPlanningEngine({
                                   title={
                                     hasDraft
                                       ? `Draft tanggal baru: ${displayVal || '(Reset ke Default)'}. Klik Replan untuk mengeksekusi.`
-                                      : hasSavedCustomStart
-                                        ? `Setting Start aktif (${sample.setting_start_date}). Kosongkan & klik Replan untuk kembali ke perhitungan default.`
-                                        : `Kosong = ikuti perhitungan default otomatis (${schedule.sewingStartDate}). Masukkan tanggal lalu klik Replan.`
+                                      : isUsingActualStart
+                                        ? `Otomatis mengikuti Actual Sewing Start (${savedActualStart}). Ubah tanggal lalu klik Replan jika ingin override manual.`
+                                        : hasSavedCustomStart
+                                          ? `Setting Start manual aktif (${savedManualStart}). Kosongkan & klik Replan untuk kembali ke default.`
+                                          : `Kosong = ikuti perhitungan default otomatis (${schedule.sewingStartDate}). Masukkan tanggal lalu klik Replan.`
                                   }
                                   style={{
                                     width: '100%',
@@ -1129,29 +1230,35 @@ export default function AutoPlanningEngine({
                                     borderRadius: 'var(--radius-sm)',
                                     border: hasDraft
                                       ? '1px solid rgba(245, 158, 11, 0.85)'
-                                      : hasSavedCustomStart
-                                        ? '1px solid rgba(56, 189, 248, 0.55)'
-                                        : '1px solid var(--border-subtle)',
+                                      : isUsingActualStart
+                                        ? '1px solid rgba(16, 185, 129, 0.65)'
+                                        : hasSavedCustomStart
+                                          ? '1px solid rgba(56, 189, 248, 0.55)'
+                                          : '1px solid var(--border-subtle)',
                                     background: hasDraft
                                       ? 'rgba(245, 158, 11, 0.15)'
-                                      : hasSavedCustomStart
-                                        ? 'rgba(56, 189, 248, 0.1)'
-                                        : 'var(--bg-input)',
+                                      : isUsingActualStart
+                                        ? 'rgba(16, 185, 129, 0.12)'
+                                        : hasSavedCustomStart
+                                          ? 'rgba(56, 189, 248, 0.1)'
+                                          : 'var(--bg-input)',
                                     color: hasDraft
                                       ? '#fbbf24'
-                                      : hasSavedCustomStart
-                                        ? '#38bdf8'
-                                        : 'var(--text-main)',
+                                      : isUsingActualStart
+                                        ? '#34d399'
+                                        : hasSavedCustomStart
+                                          ? '#38bdf8'
+                                          : 'var(--text-main)',
                                     outline: 'none',
                                     cursor: 'pointer'
                                   }}
                                 />
-                                {hasActiveValue && (
+                                {hasActiveValue && (hasDraft || Boolean(savedManualStart)) && (
                                   <button
                                     type="button"
                                     className="btn-icon"
                                     onClick={() => handleSettingStartInputChange(sample, '')}
-                                    title="Kosongkan tanggal Setting Start (klik Replan untuk menerapkan default)"
+                                    title={savedActualStart ? 'Reset ke Actual / Default (klik Replan untuk menerapkan)' : 'Kosongkan tanggal Setting Start (klik Replan untuk menerapkan default)'}
                                     style={{
                                       width: 21,
                                       height: 21,
@@ -1198,19 +1305,19 @@ export default function AutoPlanningEngine({
                                     Replan
                                   </button>
                                 </div>
+                              ) : isUsingActualStart ? (
+                                <div
+                                  style={{ fontSize: '0.63rem', fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                                  title={`Otomatis menggunakan Actual Mulai Jahit: ${savedActualStart}`}
+                                >
+                                  ✓ Actual: {formatShortDateWithDay(savedActualStart)}
+                                </div>
                               ) : schedule.hasCustomStart ? (
                                 <div
                                   style={{ fontSize: '0.63rem', fontWeight: 700, color: '#38bdf8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                                   title={`Mengikuti Setting Start manual -> Mulai SEW: ${schedule.sewingStartDate}`}
                                 >
                                   Manual: {formatShortDateWithDay(schedule.sewingStartDate)}
-                                </div>
-                              ) : sample.actual_sewing_start ? (
-                                <div
-                                  style={{ fontSize: '0.63rem', fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                                  title={`Actual Mulai Jahit: ${sample.actual_sewing_start}`}
-                                >
-                                  ✓ Actual: {formatShortDateWithDay(sample.actual_sewing_start)}
                                 </div>
                               ) : schedule.isShiftedByCapacity ? (
                                 <div
@@ -1493,6 +1600,108 @@ export default function AutoPlanningEngine({
 
             <form onSubmit={handleSaveSewingConfig} style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
               
+              {/* Operator Jahit Assigned (otomatis terisi dari data operator di sample_orders) */}
+              <div style={{ background: 'var(--bg-input)', padding: 12, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Users size={15} color="#34d399" /> Operator Jahit Sample
+                  </span>
+                  <span style={{ fontSize: '0.7rem', color: sewingForm.assignedOperators.length > 0 ? '#34d399' : 'var(--text-dim)', fontWeight: 700 }}>
+                    {sewingForm.assignedOperators.length > 0
+                      ? `${sewingForm.assignedOperators.length} Operator Terpilih`
+                      : 'Belum ada operator'}
+                  </span>
+                </div>
+
+                {/* Selected operator badges */}
+                {sewingForm.assignedOperators.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {sewingForm.assignedOperators.map(name => (
+                      <span
+                        key={name}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 8px',
+                          borderRadius: 'var(--radius-full)',
+                          background: 'rgba(16, 185, 129, 0.18)',
+                          border: '1px solid rgba(16, 185, 129, 0.45)',
+                          color: '#34d399',
+                          fontSize: '0.74rem',
+                          fontWeight: 700
+                        }}
+                      >
+                        <span>👤 {name}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSewingOperator(name)}
+                          style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                          title={`Hapus operator ${name}`}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Master operators quick-pick pills */}
+                {operators.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 96, overflowY: 'auto' }}>
+                    {operators.map(op => {
+                      const opName = op.name || op.operator_name || op.operator_id;
+                      const isSelected = sewingForm.assignedOperators.some(n => n.toLowerCase() === String(opName).toLowerCase());
+                      return (
+                        <button
+                          key={op.id || op.operator_id || opName}
+                          type="button"
+                          onClick={() => handleToggleSewingOperator(opName)}
+                          style={{
+                            padding: '3px 9px',
+                            borderRadius: 'var(--radius-sm)',
+                            fontSize: '0.72rem',
+                            fontWeight: isSelected ? 700 : 500,
+                            cursor: 'pointer',
+                            border: isSelected ? '1px solid rgba(16, 185, 129, 0.65)' : '1px solid var(--border-subtle)',
+                            background: isSelected ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-card)',
+                            color: isSelected ? '#34d399' : 'var(--text-muted)'
+                          }}
+                        >
+                          {isSelected ? '✓ ' : '+ '}{opName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Manual custom operator name input */}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Ketik nama operator lain jika belum ada di master..."
+                    value={sewingForm.customOperatorInput}
+                    onChange={e => setSewingForm(prev => ({ ...prev, customOperatorInput: e.target.value }))}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomSewingOperator();
+                      }
+                    }}
+                    style={{ fontSize: '0.75rem', padding: '5px 10px' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleAddCustomSewingOperator}
+                    style={{ fontSize: '0.74rem', padding: '5px 10px', flexShrink: 0 }}
+                  >
+                    + Tambah
+                  </button>
+                </div>
+              </div>
+
               {/* Mode Toggle: Default 4 Hari vs Custom Formula */}
               <div style={{ background: 'var(--bg-input)', padding: 12, borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>
@@ -1577,13 +1786,16 @@ export default function AutoPlanningEngine({
               {(() => {
                 const qty = Number(sewingModalSample.qty) || 1;
                 const isCustom = Boolean(sewingForm.useCustom);
-                const ops = isCustom ? Math.max(1, Number(sewingForm.ops) || 1) : 1;
+                const assignedCount = Array.isArray(sewingForm.assignedOperators) ? sewingForm.assignedOperators.length : 0;
+                const ops = isCustom ? Math.max(1, Number(sewingForm.ops) || assignedCount || 1) : Math.max(1, assignedCount || 1);
                 const prod = Math.max(0.1, Number(sewingForm.prod) || 1.5);
                 const calculatedDays = Math.max(1, Math.ceil(qty / (ops * prod)));
                 const activeDays = isCustom ? calculatedDays : 4;
 
                 const previewMock = {
                   ...sewingModalSample,
+                  operator_name: assignedCount > 0 ? sewingForm.assignedOperators.join(', ') : null,
+                  operator_assignments: (sewingForm.assignedOperators || []).map(name => ({ name })),
                   use_custom_sewing: isCustom,
                   sewing_operators: ops,
                   sewing_productivity: prod,

@@ -457,8 +457,24 @@ export default function NewSampleModal({
             const sendingPlan = parseExcelDate(getCellValue(row, 'Sending Plan'));
             const sendingActual = parseExcelDate(getCellValue(row, 'Sending Actual'));
             const revisedTargetDate = parseExcelDate(getCellValue(row, 'Revised Target Date'));
-            const settingStartPlan = parseExcelDate(getCellValue(row, 'Setting Start')) || null;
-            const operator = String(getCellValue(row, 'Operator') || '').trim();
+            const settingStartPlan = parseExcelDate(getCellValue(row, 'Setting Start')) || sewActualStart || null;
+            const operatorRaw = String(getCellValue(row, 'Operator') || '').trim();
+            const operatorNamesList = operatorRaw
+              ? operatorRaw
+                  .split(/[,;/&]+/)
+                  .map(s => s.trim())
+                  .filter(s => s && !['-', 'none', 'na', 'n/a', 'null'].includes(s.toLowerCase()))
+              : [];
+            const operator = operatorNamesList.join(', ');
+            const operatorAssignmentsList = operatorNamesList.map(name => {
+              const matchedOp = operators.find(o => o.name && o.name.toLowerCase() === name.toLowerCase());
+              return {
+                operator_id: matchedOp?.operator_id || matchedOp?.id || null,
+                name: matchedOp?.name || name,
+                operator_name: matchedOp?.name || name
+              };
+            });
+            const assignedOpCount = operatorAssignmentsList.length;
 
             const uniqueSampleId = `SMP-${currentYear}-${batchSuffix}-${idx + 1}`;
             const currentTimestamp = new Date(baseBatchTs + idx).toISOString();
@@ -522,13 +538,14 @@ export default function NewSampleModal({
               revised_target_date: revisedTargetDate,
               trim_status: trimStatus,
               trim_notes: trimStatus === 'RECEIVED' ? 'Trims & accessories lengkap.' : 'Menunggu trims dari supplier.',
-              operator_count: operator ? 1 : 0,
+              operator_count: assignedOpCount,
               operator_name: operator || null,
-              operator_assignments: operator ? [{ name: operator }] : [],
+              operator_assignments: operatorAssignmentsList,
               is_bulk_process: false,
               md_lead_time_days: 10,
               target_productivity_per_op_day: 1.5,
-              allocated_operators: 1,
+              allocated_operators: Math.max(1, assignedOpCount),
+              sewing_operators: Math.max(1, assignedOpCount),
               calculated_require_days: Math.ceil(qty / 1.5) || 1,
               setting_start_date: settingStartPlan,
               planned_start_date: sewStartPlan || cutPlan || todayIso,
@@ -622,13 +639,14 @@ export default function NewSampleModal({
               target_submit_due_date: sendingPlan || revisedTargetDate || null,
               revised_target_date: revisedTargetDate,
 
-              operator_count: operator ? 1 : 0,
+              operator_count: assignedOpCount,
               operator_name: operator || null,
-              operator_assignments: operator ? [{ name: operator }] : [],
+              operator_assignments: operatorAssignmentsList,
               is_bulk_process: false,
               md_lead_time_days: 10,
               target_productivity_per_op_day: 1.5,
-              allocated_operators: 1,
+              allocated_operators: Math.max(1, assignedOpCount),
+              sewing_operators: Math.max(1, assignedOpCount),
               calculated_require_days: Math.ceil(qty / 1.5) || 1,
               setting_start_date: settingStartPlan,
               planned_start_date: sewStartPlan || cutPlan || todayIso,

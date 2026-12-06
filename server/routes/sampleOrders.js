@@ -5,7 +5,8 @@ import {
   calculateSampleSchedule,
   calculateFleetSampleSchedules,
   isSamplePendingSubmit,
-  getEffectiveOperatorCapacity
+  getEffectiveOperatorCapacity,
+  extractSampleOperatorNames
 } from '../../src/utils/workingDays.js';
 
 const router = express.Router();
@@ -538,7 +539,9 @@ export async function syncActiveSampleSchedulesInDb() {
     if (!sched) continue;
 
     const nextPlanQc = sched.washingReceiveDate || sched.sewingFinishDate;
+    const nextSettingStart = sample.setting_start_date || sched.settingStartDate || null;
     const hasDiff =
+      (sample.setting_start_date || null) !== nextSettingStart ||
       sample.plan_pattern_ready !== sched.patternDate ||
       sample.plan_cutting !== sched.cuttingDate ||
       sample.plan_sewing_start !== sched.sewingStartDate ||
@@ -548,11 +551,13 @@ export async function syncActiveSampleSchedulesInDb() {
       sample.plan_delivery_date !== sched.deliveryDate ||
       sample.planned_start_date !== sched.sewingStartDate ||
       sample.estimated_finish_date !== sched.deliveryDate ||
-      sample.pcd_risk_status !== sched.riskStatus;
+      sample.pcd_risk_status !== sched.riskStatus ||
+      Number(sample.sewing_operators || 1) !== Number(sched.sewingOps || 1);
 
     if (hasDiff) {
       await query(
         `UPDATE sample_order_details SET
+          setting_start_date = ?,
           plan_pattern_ready = ?,
           plan_cutting = ?,
           plan_sewing_start = ?,
@@ -563,9 +568,12 @@ export async function syncActiveSampleSchedulesInDb() {
           plan_delivery_date = ?,
           planned_start_date = ?,
           estimated_finish_date = ?,
-          pcd_risk_status = ?
+          pcd_risk_status = ?,
+          sewing_operators = ?,
+          allocated_operators = ?
         WHERE sample_id = ?`,
         [
+          nextSettingStart,
           sched.patternDate,
           sched.cuttingDate,
           sched.sewingStartDate,
@@ -577,6 +585,8 @@ export async function syncActiveSampleSchedulesInDb() {
           sched.sewingStartDate,
           sched.deliveryDate,
           sched.riskStatus,
+          sched.sewingOps || 1,
+          sched.sewingOps || 1,
           sample.sample_id
         ]
       );
@@ -691,7 +701,14 @@ router.post('/bulk', async (req, res) => {
       const productItemVal = String(headerData.product_item || data.product_item || 'PANT').trim().toUpperCase().slice(0, 100) || 'PANT';
       const actualSubmitVal = cleanDate(detailData.actual_submit || data.actual_submit || data.actual_sample_submit);
       const actualCompleteVal = cleanDate(detailData.actual_complete || data.actual_complete);
-      const settingStartDate = cleanDate(detailData.setting_start_date !== undefined ? detailData.setting_start_date : data.setting_start_date);
+      const actualSewingStartVal = cleanDate(detailData.actual_sewing_start || data.actual_sewing_start);
+      const settingStartDate =
+        cleanDate(detailData.setting_start_date !== undefined ? detailData.setting_start_date : data.setting_start_date) ||
+        actualSewingStartVal;
+      const extractedOps = extractSampleOperatorNames({
+        operator_name: detailData.operator_name || data.operator_name,
+        operator_assignments: detailData.operator_assignments || data.operator_assignments
+      });
       const explicitTargetDue = cleanDate(
         detailData.target_submit_due_date ||
         data.target_submit_due_date ||
@@ -699,7 +716,7 @@ router.post('/bulk', async (req, res) => {
         data.revised_target_date
       );
       const pcdDateVal = cleanDate(detailData.pcd_date || data.pcd_date);
-      const sewingOpsVal = Number(detailData.sewing_operators || data.sewing_operators) || 1;
+      const sewingOpsVal = Number(detailData.sewing_operators || data.sewing_operators) || Math.max(1, extractedOps.count);
       const sewingProdVal = Number(detailData.sewing_productivity || data.sewing_productivity) || 1.5;
       const sewingLeadDaysVal = Number(detailData.sewing_lead_time_days || data.sewing_lead_time_days) || 4;
       const useCustomSewingVal = Boolean(detailData.use_custom_sewing || data.use_custom_sewing);
@@ -713,9 +730,12 @@ router.post('/bulk', async (req, res) => {
         md_priority_level: priorityVal,
         status_sample: statusVal,
         status: statusVal,
+        actual_sewing_start: actualSewingStartVal,
         actual_submit: actualSubmitVal,
         actual_complete: actualCompleteVal,
         setting_start_date: settingStartDate,
+        operator_name: extractedOps.names.join(', ') || null,
+        operator_assignments: extractedOps.assignments,
         target_submit_due_date: explicitTargetDue,
         pcd_date: pcdDateVal,
         sewing_operators: sewingOpsVal,
@@ -1116,9 +1136,9 @@ router.post('/bulk', async (req, res) => {
         cleanDate(detailData.pld_date || data.pld_date),
         trimStatus,
         detailData.trim_notes || data.trim_notes || '',
-        detailData.operator_name || data.operator_name || null,
-        Number(detailData.operator_count || data.operator_count) || (detailData.operator_name || data.operator_name ? 1 : 0),
-        JSON.stringify(detailData.operator_assignments || data.operator_assignments || []),
+        mockOrder.operator_name || null,
+        mockOrder.operator_assignments.length,
+        JSON.stringify(mockOrder.operator_assignments),
         boolParam(detailData.is_bulk_process || data.is_bulk_process),
         Number(detailData.md_lead_time_days || data.md_lead_time_days) || 10,
         Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 1.5,
@@ -1662,9 +1682,26 @@ router.put('/:id/stage', async (req, res) => {
       detailSql += ', date_trims_received = COALESCE(date_trims_received, CURRENT_DATE)';
     }
 
+    if (nextStage === 'SEWING') {
+      if (effectiveDate) {
+        detailSql += ', setting_start_date = COALESCE(setting_start_date, ?)';
+        detailParams.push(effectiveDate);
+      } else {
+        detailSql += ', setting_start_date = COALESCE(setting_start_date, CURRENT_DATE)';
+      }
+    }
+
     if (operator_ids && operator_ids.length > 0) {
-      detailSql += ', operator_count = ?';
-      detailParams.push(operator_ids.length);
+      const allOps = await query('SELECT id, operator_id, name FROM operators').catch(() => []);
+      const opInfo = extractSampleOperatorNames({ operator_assignments: operator_ids }, allOps);
+      detailSql += ', operator_count = ?, operator_name = ?, operator_assignments = ?, sewing_operators = ?, allocated_operators = ?';
+      detailParams.push(
+        opInfo.count || operator_ids.length,
+        opInfo.names.join(', ') || null,
+        JSON.stringify(opInfo.assignments),
+        Math.max(1, opInfo.count || operator_ids.length),
+        Math.max(1, opInfo.count || operator_ids.length)
+      );
     }
 
     detailSql += ' WHERE sample_id = ?';
@@ -1672,7 +1709,7 @@ router.put('/:id/stage', async (req, res) => {
 
     await query(detailSql, detailParams);
 
-    if (nextStage === 'COMPLETED' || nextStage === 'CANCELLED') {
+    if (['SEWING', 'COMPLETED', 'CANCELLED'].includes(nextStage)) {
       await syncActiveSampleSchedulesInDb().catch(() => {});
     }
 
@@ -1877,6 +1914,25 @@ router.put('/:id/planning', async (req, res) => {
       params.push(Number(updates.md_lead_time_days) || 10);
     }
 
+    if (updates.operator_name !== undefined) {
+      const cleanedName = updates.operator_name ? String(updates.operator_name).trim().slice(0, 255) : null;
+      fields.push('operator_name = ?');
+      params.push(cleanedName);
+    }
+
+    if (updates.operator_count !== undefined) {
+      fields.push('operator_count = ?');
+      params.push(Math.max(0, Number(updates.operator_count) || 0));
+    }
+
+    if (updates.operator_assignments !== undefined) {
+      const assignmentsPayload = Array.isArray(updates.operator_assignments)
+        ? updates.operator_assignments
+        : [];
+      fields.push('operator_assignments = ?');
+      params.push(JSON.stringify(assignmentsPayload));
+    }
+
     if (fields.length === 0) {
       return res.status(400).json({ success: false, error: 'No valid planning fields provided' });
     }
@@ -2004,6 +2060,15 @@ router.put('/:id/actuals', async (req, res) => {
       if (body[field] !== undefined) {
         setClauses.push(`${field} = ?`);
         params.push(cleanDate(body[field]));
+      }
+    }
+
+    // Jika actual_sewing_start diisi, gunakan otomatis untuk setting_start_date
+    if (body.actual_sewing_start !== undefined) {
+      const cleanedActualStart = cleanDate(body.actual_sewing_start);
+      if (cleanedActualStart) {
+        setClauses.push('setting_start_date = ?');
+        params.push(cleanedActualStart);
       }
     }
 

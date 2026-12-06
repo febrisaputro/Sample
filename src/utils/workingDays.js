@@ -58,6 +58,93 @@ export function isOperatorAvailable(op) {
 }
 
 /**
+ * Extract assigned operator names & metadata from a sample order record
+ * (supports `operator_assignments`, `operator_name`, and resolves operator_id via `operatorsList`).
+ */
+export function extractSampleOperatorNames(sample, operatorsList = []) {
+  if (!sample) return { names: [], count: 0, assignments: [] };
+
+  const nullishTokens = new Set(['', '-', 'none', 'na', 'n/a', 'null', 'undefined', 'tidak', 'nihil', 'kosong']);
+  const opById = new Map();
+  const opByNameLower = new Map();
+  if (Array.isArray(operatorsList)) {
+    for (const op of operatorsList) {
+      if (!op) continue;
+      const idKey = String(op.operator_id || op.id || '').trim().toLowerCase();
+      const nameVal = String(op.name || op.operator_name || '').trim();
+      if (idKey) opById.set(idKey, op);
+      if (nameVal) opByNameLower.set(nameVal.toLowerCase(), op);
+    }
+  }
+
+  const seenLower = new Set();
+  const names = [];
+  const assignments = [];
+
+  const addEntry = (rawName, rawId = null) => {
+    const idStr = rawId ? String(rawId).trim() : '';
+    let resolvedOp = idStr ? opById.get(idStr.toLowerCase()) : null;
+    let cleanName = String(rawName || '').trim();
+
+    if (!resolvedOp && cleanName) {
+      resolvedOp = opById.get(cleanName.toLowerCase()) || opByNameLower.get(cleanName.toLowerCase()) || null;
+    }
+
+    if (resolvedOp) {
+      cleanName = String(resolvedOp.name || resolvedOp.operator_name || cleanName).trim();
+    }
+
+    if (!cleanName || nullishTokens.has(cleanName.toLowerCase())) return;
+    const dedupKey = cleanName.toLowerCase();
+    if (seenLower.has(dedupKey)) return;
+    seenLower.add(dedupKey);
+
+    names.push(cleanName);
+    assignments.push({
+      operator_id: resolvedOp?.operator_id || resolvedOp?.id || idStr || null,
+      name: cleanName,
+      operator_name: cleanName
+    });
+  };
+
+  let rawAssignments = sample.operator_assignments;
+  if (typeof rawAssignments === 'string') {
+    try {
+      rawAssignments = JSON.parse(rawAssignments);
+    } catch {
+      rawAssignments = [];
+    }
+  }
+  if (Array.isArray(rawAssignments)) {
+    for (const entry of rawAssignments) {
+      if (!entry) continue;
+      if (typeof entry === 'string') {
+        entry.split(/[,;/&]+/).forEach(part => addEntry(part));
+      } else if (typeof entry === 'object') {
+        const entryName = entry.operator_name || entry.name || '';
+        const entryId = entry.operator_id || entry.id || null;
+        if (entryName && /[,;/&]/.test(entryName)) {
+          entryName.split(/[,;/&]+/).forEach(part => addEntry(part));
+        } else {
+          addEntry(entryName || entryId, entryId);
+        }
+      }
+    }
+  }
+
+  const rawOpName = sample.operator_name;
+  if (rawOpName && typeof rawOpName === 'string') {
+    rawOpName.split(/[,;/&]+/).forEach(part => addEntry(part));
+  }
+
+  return {
+    names,
+    count: names.length,
+    assignments
+  };
+}
+
+/**
  * Count available operators from operators list
  */
 export function getAvailableOperatorsCount(operators = []) {
@@ -322,9 +409,12 @@ export function calculateSampleSchedule(sample, holidaysList = [], options = {})
   // 4. Default Sewing Start (+1 hari kerja setelah cutting)
   const defaultSewingStartDate = stepper.addWorkDaysFast(cuttingDate, 1);
 
-  // Check manual Setting Start column (`setting_start_date`)
-  const customSettingStart = cleanPlanDateStr(sample.setting_start_date);
+  // Check manual Setting Start column (`setting_start_date`) or fallback to Actual Sewing Start (`actual_sewing_start`)
+  const manualSettingStart = cleanPlanDateStr(sample.setting_start_date);
+  const actualSewingStart = cleanPlanDateStr(sample.actual_sewing_start);
+  const customSettingStart = manualSettingStart || actualSewingStart;
   const hasCustomStart = Boolean(customSettingStart);
+  const isActualStart = Boolean(actualSewingStart && (!manualSettingStart || manualSettingStart === actualSewingStart));
 
   let sewingStartDate;
   if (options.overrideSewingStartDate) {
@@ -335,9 +425,10 @@ export function calculateSampleSchedule(sample, holidaysList = [], options = {})
     sewingStartDate = defaultSewingStartDate;
   }
 
-  // Sewing Duration calculation
+  // Sewing Duration & Assigned Operator calculation
   const qty = Number(sample.qty) || 1;
-  const rawOps = Number(sample.sewing_operators || sample.allocated_operators || 1);
+  const assignedOpInfo = extractSampleOperatorNames(sample);
+  const rawOps = Number(sample.sewing_operators || sample.allocated_operators || assignedOpInfo.count || 1);
   const sewingProd = Number(sample.sewing_productivity || sample.target_productivity_per_op_day || 1.5);
   const useCustom = Boolean(sample.use_custom_sewing);
   
@@ -348,7 +439,8 @@ export function calculateSampleSchedule(sample, holidaysList = [], options = {})
     sewingOps = Math.max(1, rawOps);
     sewingDurationDays = Math.max(1, Math.ceil(qty / (sewingOps * sewingProd)));
   } else {
-    sewingOps = 1; // Ketentuan: Default 4 hari sewing menggunakan 1 operator
+    // Jika sample sudah memiliki operator pada tabel sample_orders, gunakan jumlah operator ter-assign (min 1)
+    sewingOps = assignedOpInfo.count > 0 ? assignedOpInfo.count : 1;
     sewingDurationDays = sample.sewing_lead_time_days ? Number(sample.sewing_lead_time_days) : 4;
   }
 
@@ -394,13 +486,18 @@ export function calculateSampleSchedule(sample, holidaysList = [], options = {})
     cuttingDate,
     defaultSewingStartDate,
     settingStartDate: customSettingStart,
+    manualSettingStart,
+    actualSewingStart,
     hasCustomStart,
+    isActualStart,
     sewingStartDate,
     sewingDurationDays,
     sewingFinishDate,
     sewingOps,
     sewingProd,
     useCustom,
+    assignedOperators: assignedOpInfo.names,
+    assignedOperatorCount: assignedOpInfo.count,
     hasWashing,
     washingSendDate,
     washingReceiveDate,
@@ -545,7 +642,10 @@ export function calculateFleetSampleSchedules(sampleOrders = [], holidaysList = 
 
   // Phase 3: Compute schedules for already submitted/completed samples without occupying active operators
   for (const sample of completedSamples) {
-    const savedStart = cleanPlanDateStr(sample.setting_start_date) || cleanPlanDateStr(sample.plan_sewing_start);
+    const savedStart =
+      cleanPlanDateStr(sample.setting_start_date) ||
+      cleanPlanDateStr(sample.actual_sewing_start) ||
+      cleanPlanDateStr(sample.plan_sewing_start);
     schedulesMap[sample.sample_id] = calculateSampleSchedule(sample, holidaysList, {
       _stepper: stepper,
       overrideSewingStartDate: savedStart || undefined

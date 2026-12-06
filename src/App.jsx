@@ -898,16 +898,24 @@ export default function App() {
       await updateSampleOrderActuals(sampleId, actualsPayload);
     }
 
-    setSampleOrders(prev => prev.map(s => {
-      if (s.sample_id === sampleId || s.id === sampleId) {
-        return {
-          ...s,
-          ...actualsPayload,
-          updated_at: nowIso
-        };
-      }
-      return s;
-    }));
+    setSampleOrders(prev => {
+      const updated = prev.map(s => {
+        if (s.sample_id === sampleId || s.id === sampleId) {
+          const nextSettingStart =
+            actualsPayload.actual_sewing_start !== undefined && actualsPayload.actual_sewing_start
+              ? actualsPayload.actual_sewing_start
+              : s.setting_start_date;
+          return {
+            ...s,
+            ...actualsPayload,
+            setting_start_date: nextSettingStart,
+            updated_at: nowIso
+          };
+        }
+        return s;
+      });
+      return rebalanceActiveSampleOrders(updated, operators, holidays);
+    });
 
     // Keep selected sample modal in sync
     setSelectedSampleForDetail(prev => {
