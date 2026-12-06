@@ -64,7 +64,7 @@ export default function PlanningSimulationView({
     sample_type: sampleTypes[0]?.type_code || 'PROTO',
     product_item: productItems[0]?.item_code || 'POLO',
     qty: 6,
-    target_productivity: 1.5,
+    target_productivity: 0.8,
     working_hours: 8, // Ketentuan: Default 8 jam kerja, tapi user bisa entry sesuai kebutuhan
     allocated_operators: 1,
     has_washing: false,
@@ -231,7 +231,7 @@ export default function PlanningSimulationView({
       sample_type: sampleTypes[0]?.type_code || 'PROTO',
       product_item: productItems[0]?.item_code || 'POLO',
       qty: 4,
-      target_productivity: 1.5,
+      target_productivity: 0.8,
       working_hours: 8,
       allocated_operators: 1,
       has_washing: false,
@@ -558,7 +558,7 @@ export default function PlanningSimulationView({
               max="20"
               className="form-input"
               value={urgentForm.target_productivity} 
-              onChange={e => setUrgentForm(prev => ({ ...prev, target_productivity: Math.max(0.1, Number(e.target.value) || 1.5) }))}
+              onChange={e => setUrgentForm(prev => ({ ...prev, target_productivity: Math.max(0.1, Number(e.target.value) || 0.8) }))}
             />
           </div>
         </div>

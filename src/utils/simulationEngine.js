@@ -41,7 +41,7 @@ export function calculateRequiredSewingOperatorsForDueDate({
   received_sr,
   target_submit_due_date,
   qty = 1,
-  target_productivity = 1.5,
+  target_productivity = 0.8,
   working_hours = 8,
   has_washing = false,
   holidays = [],
@@ -57,7 +57,7 @@ export function calculateRequiredSewingOperatorsForDueDate({
     };
   }
 
-  const effectiveProd = Math.max(0.1, Number(target_productivity || 1.5)) * (Math.max(1, Number(working_hours || 8)) / 8);
+  const effectiveProd = Math.max(0.1, Number(target_productivity || 0.8)) * (Math.max(1, Number(working_hours || 8)) / 8);
   const totalQty = Math.max(1, Number(qty || 1));
 
   // Earliest Sewing Start Date
@@ -141,7 +141,7 @@ export function runUrgentOrderSimulation({
   const workingHoursRatio = workingHours / 8;
 
   // 2. Urgent sample productivity and operator configuration
-  const baseProd = Math.max(0.1, Number(urgentInput.target_productivity || 1.5));
+  const baseProd = Math.max(0.1, Number(urgentInput.target_productivity || 0.8));
   const effectiveProd = baseProd * workingHoursRatio;
   const urgentQty = Math.max(1, Number(urgentInput.qty || 1));
   const urgentOps = Math.min(maxCapacity, Math.max(1, Number(urgentInput.allocated_operators || 1)));

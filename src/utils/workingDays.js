@@ -1,5 +1,7 @@
 // Utility for Factory Working Days (Monday - Friday), Holidays, and Operator-Capacity Auto-Planning
 
+export const DEFAULT_SEWING_PRODUCTIVITY = 0.8;
+
 /**
  * Format a Date object to YYYY-MM-DD in local time
  */
@@ -429,8 +431,10 @@ export function calculateSampleSchedule(sample, holidaysList = [], options = {})
   const qty = Number(sample.qty) || 1;
   const assignedOpInfo = extractSampleOperatorNames(sample);
   const rawOps = Number(sample.sewing_operators || sample.allocated_operators || assignedOpInfo.count || 1);
-  const sewingProd = Number(sample.sewing_productivity || sample.target_productivity_per_op_day || 1.5);
   const useCustom = Boolean(sample.use_custom_sewing);
+  const sewingProd = useCustom
+    ? Number(sample.sewing_productivity || sample.target_productivity_per_op_day || DEFAULT_SEWING_PRODUCTIVITY)
+    : DEFAULT_SEWING_PRODUCTIVITY;
   
   let sewingDurationDays = 4; // Default 4 hari kerja
   let sewingOps = 1;          // Default 1 operator

@@ -92,7 +92,7 @@ export default function AutoPlanningEngine({
   const [sewingForm, setSewingForm] = useState({
     useCustom: false,
     ops: 1,
-    prod: 1.5,
+    prod: 0.8,
     manualDays: 4,
     assignedOperators: [],
     customOperatorInput: ''
@@ -152,7 +152,9 @@ export default function AutoPlanningEngine({
     setSewingForm({
       useCustom: isCustom,
       ops: initialOps,
-      prod: Number(sample.sewing_productivity || sample.target_productivity_per_op_day || 1.5),
+      prod: isCustom
+        ? Number(sample.sewing_productivity || sample.target_productivity_per_op_day || 0.8)
+        : 0.8,
       manualDays: 4, // Ketentuan: Default lama sewing 4 hari
       assignedOperators: opInfo.names,
       customOperatorInput: ''
@@ -354,7 +356,7 @@ export default function AutoPlanningEngine({
     const ops = isCustom
       ? Math.max(1, Number(sewingForm.ops) || assignedNames.length || 1)
       : Math.max(1, assignedNames.length || 1);
-    const prod = Math.max(0.1, Number(sewingForm.prod) || 1.5);
+    const prod = Math.max(0.1, Number(sewingForm.prod) || 0.8);
     const calculatedDays = Math.max(1, Math.ceil(qty / (ops * prod)));
     const finalSewingDays = isCustom ? calculatedDays : 4;
 
@@ -1788,7 +1790,7 @@ export default function AutoPlanningEngine({
                 const isCustom = Boolean(sewingForm.useCustom);
                 const assignedCount = Array.isArray(sewingForm.assignedOperators) ? sewingForm.assignedOperators.length : 0;
                 const ops = isCustom ? Math.max(1, Number(sewingForm.ops) || assignedCount || 1) : Math.max(1, assignedCount || 1);
-                const prod = Math.max(0.1, Number(sewingForm.prod) || 1.5);
+                const prod = Math.max(0.1, Number(sewingForm.prod) || 0.8);
                 const calculatedDays = Math.max(1, Math.ceil(qty / (ops * prod)));
                 const activeDays = isCustom ? calculatedDays : 4;
 

@@ -160,11 +160,11 @@ const makeSample = (o) => {
     pcd_date: o.pcd || null,
     x_fty_date: o.x_fty || null,
     md_lead_time_days: o.washing ? 10 : 7,
-    target_productivity_per_op_day: o.prod || 1.5,
+    target_productivity_per_op_day: o.prod || 0.8,
     allocated_operators: o.ops || 1,
     use_custom_sewing: Boolean(o.use_custom_sewing),
     sewing_operators: o.ops || 1,
-    sewing_productivity: o.prod || 1.5,
+    sewing_productivity: o.prod || 0.8,
     setting_start_date: o.setting_start_date || null,
 
     // Production actuals

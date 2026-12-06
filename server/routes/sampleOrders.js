@@ -87,14 +87,14 @@ async function ensureSampleOrderColumns() {
           operator_assignments JSONB DEFAULT '[]'::jsonb,
           is_bulk_process BOOLEAN DEFAULT FALSE,
           md_lead_time_days INTEGER DEFAULT 10,
-          target_productivity_per_op_day NUMERIC(5,2) DEFAULT 1.50,
+          target_productivity_per_op_day NUMERIC(5,2) DEFAULT 0.80,
           allocated_operators INTEGER DEFAULT 1,
           calculated_require_days INTEGER DEFAULT 1,
           planned_start_date DATE,
           estimated_finish_date DATE,
           pcd_risk_status VARCHAR(50) DEFAULT 'SAFE_ON_TIME',
           sewing_operators INTEGER DEFAULT 1,
-          sewing_productivity NUMERIC(5,2) DEFAULT 1.50,
+          sewing_productivity NUMERIC(5,2) DEFAULT 0.80,
           sewing_lead_time_days INTEGER DEFAULT 4,
           use_custom_sewing BOOLEAN DEFAULT FALSE,
           setting_start_date DATE,
@@ -121,6 +121,20 @@ async function ensureSampleOrderColumns() {
           ADD COLUMN IF NOT EXISTS cancel_reason TEXT,
           ADD COLUMN IF NOT EXISTS cancel_date TIMESTAMPTZ,
           ADD COLUMN IF NOT EXISTS previous_stage VARCHAR(50);
+      `).catch(() => {});
+
+      await query(`
+        ALTER TABLE sample_order_details
+          ALTER COLUMN target_productivity_per_op_day SET DEFAULT 0.80,
+          ALTER COLUMN sewing_productivity SET DEFAULT 0.80;
+      `).catch(() => {});
+
+      await query(`
+        UPDATE sample_order_details
+        SET sewing_productivity = 0.80,
+            target_productivity_per_op_day = 0.80
+        WHERE COALESCE(use_custom_sewing, FALSE) = FALSE
+          AND (sewing_productivity IS NULL OR sewing_productivity = 1.50);
       `).catch(() => {});
 
       sampleTablesChecked = true;
@@ -197,14 +211,14 @@ async function ensureSampleOrderColumns() {
         \`operator_assignments\` JSON NULL,
         \`is_bulk_process\` BOOLEAN DEFAULT FALSE,
         \`md_lead_time_days\` INT DEFAULT 10,
-        \`target_productivity_per_op_day\` DECIMAL(5,2) DEFAULT 1.50,
+        \`target_productivity_per_op_day\` DECIMAL(5,2) DEFAULT 0.80,
         \`allocated_operators\` INT DEFAULT 1,
         \`calculated_require_days\` INT DEFAULT 1,
         \`planned_start_date\` DATE NULL,
         \`estimated_finish_date\` DATE NULL,
         \`pcd_risk_status\` VARCHAR(50) DEFAULT 'SAFE_ON_TIME',
         \`sewing_operators\` INT DEFAULT 1,
-        \`sewing_productivity\` DECIMAL(5,2) DEFAULT 1.50,
+        \`sewing_productivity\` DECIMAL(5,2) DEFAULT 0.80,
         \`sewing_lead_time_days\` INT DEFAULT 4,
         \`use_custom_sewing\` BOOLEAN DEFAULT FALSE,
         \`setting_start_date\` DATE NULL,
@@ -402,14 +416,14 @@ function formatSampleOrder(row) {
       : (row.operator_assignments || []),
     is_bulk_process: Boolean(row.is_bulk_process),
     md_lead_time_days: Number(row.md_lead_time_days) || 10,
-    target_productivity_per_op_day: Number(row.target_productivity_per_op_day) || 1.5,
+    target_productivity_per_op_day: Number(row.target_productivity_per_op_day) || 0.8,
     allocated_operators: Number(row.allocated_operators) || 1,
     calculated_require_days: Number(row.calculated_require_days) || 1,
     planned_start_date: formatDateOnly(row.planned_start_date),
     estimated_finish_date: formatDateOnly(row.estimated_finish_date),
     pcd_risk_status: row.pcd_risk_status || 'SAFE_ON_TIME',
     sewing_operators: Number(row.sewing_operators) || 1,
-    sewing_productivity: Number(row.sewing_productivity) || 1.5,
+    sewing_productivity: Number(row.sewing_productivity) || 0.8,
     sewing_lead_time_days: Number(row.sewing_lead_time_days) || 4,
     use_custom_sewing: Boolean(row.use_custom_sewing),
     setting_start_date: formatDateOnly(row.setting_start_date),
@@ -717,7 +731,7 @@ router.post('/bulk', async (req, res) => {
       );
       const pcdDateVal = cleanDate(detailData.pcd_date || data.pcd_date);
       const sewingOpsVal = Number(detailData.sewing_operators || data.sewing_operators) || Math.max(1, extractedOps.count);
-      const sewingProdVal = Number(detailData.sewing_productivity || data.sewing_productivity) || 1.5;
+      const sewingProdVal = Number(detailData.sewing_productivity || data.sewing_productivity) || 0.8;
       const sewingLeadDaysVal = Number(detailData.sewing_lead_time_days || data.sewing_lead_time_days) || 4;
       const useCustomSewingVal = Boolean(detailData.use_custom_sewing || data.use_custom_sewing);
 
@@ -1141,7 +1155,7 @@ router.post('/bulk', async (req, res) => {
         JSON.stringify(mockOrder.operator_assignments),
         boolParam(detailData.is_bulk_process || data.is_bulk_process),
         Number(detailData.md_lead_time_days || data.md_lead_time_days) || 10,
-        Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 1.5,
+        Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 0.8,
         sched.sewingOps || Number(detailData.allocated_operators || data.allocated_operators) || 1,
         sched.sewingDurationDays || Number(detailData.calculated_require_days || data.calculated_require_days) || 1,
         planSewingStart || todayIso,
@@ -1219,7 +1233,7 @@ router.post('/', async (req, res) => {
     );
     const pcdDateVal = cleanDate(detailData.pcd_date || data.pcd_date);
     const sewingOpsVal = Number(detailData.sewing_operators || data.sewing_operators) || 1;
-    const sewingProdVal = Number(detailData.sewing_productivity || data.sewing_productivity) || 1.5;
+    const sewingProdVal = Number(detailData.sewing_productivity || data.sewing_productivity) || 0.8;
     const sewingLeadDaysVal = Number(detailData.sewing_lead_time_days || data.sewing_lead_time_days) || 4;
     const useCustomSewingVal = Boolean(detailData.use_custom_sewing || data.use_custom_sewing);
 
@@ -1384,7 +1398,7 @@ router.post('/', async (req, res) => {
       JSON.stringify(detailData.operator_assignments || data.operator_assignments || []),
       boolParam(detailData.is_bulk_process || data.is_bulk_process),
       Number(detailData.md_lead_time_days || data.md_lead_time_days) || 10,
-      Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 1.5,
+      Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 0.8,
       sched.sewingOps || Number(detailData.allocated_operators || data.allocated_operators) || 1,
       sched.sewingDurationDays || Number(detailData.calculated_require_days || data.calculated_require_days) || 1,
       planSewingStart || todayIso,
@@ -1871,7 +1885,7 @@ router.put('/:id/planning', async (req, res) => {
 
     if (updates.sewing_productivity !== undefined) {
       fields.push('sewing_productivity = ?');
-      params.push(Number(updates.sewing_productivity) || 1.5);
+      params.push(Number(updates.sewing_productivity) || 0.8);
     }
 
     if (updates.sewing_lead_time_days !== undefined) {
@@ -1891,7 +1905,7 @@ router.put('/:id/planning', async (req, res) => {
 
     if (updates.target_productivity_per_op_day !== undefined) {
       fields.push('target_productivity_per_op_day = ?');
-      params.push(Number(updates.target_productivity_per_op_day) || 1.5);
+      params.push(Number(updates.target_productivity_per_op_day) || 0.8);
     }
 
     if (updates.calculated_require_days !== undefined) {
