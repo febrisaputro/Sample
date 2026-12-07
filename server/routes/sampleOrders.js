@@ -546,7 +546,7 @@ export async function syncActiveSampleSchedulesInDb() {
   if (pendingOrders.length === 0) return 0;
 
   const { schedulesMap } = calculateFleetSampleSchedules(pendingOrders, holidays, maxCapacity);
-  let updatedCount = 0;
+  const updatesToRun = [];
 
   for (const sample of pendingOrders) {
     const sched = schedulesMap[sample.sample_id];
@@ -569,46 +569,55 @@ export async function syncActiveSampleSchedulesInDb() {
       Number(sample.sewing_operators || 1) !== Number(sched.sewingOps || 1);
 
     if (hasDiff) {
-      await query(
-        `UPDATE sample_order_details SET
-          setting_start_date = ?,
-          plan_pattern_ready = ?,
-          plan_cutting = ?,
-          plan_sewing_start = ?,
-          plan_sewing_finish = ?,
-          plan_washing_send = ?,
-          plan_washing_receive = ?,
-          plan_qc_date = ?,
-          plan_delivery_date = ?,
-          planned_start_date = ?,
-          estimated_finish_date = ?,
-          pcd_risk_status = ?,
-          sewing_operators = ?,
-          allocated_operators = ?
-        WHERE sample_id = ?`,
-        [
-          nextSettingStart,
-          sched.patternDate,
-          sched.cuttingDate,
-          sched.sewingStartDate,
-          sched.sewingFinishDate,
-          sched.washingSendDate || null,
-          sched.washingReceiveDate || null,
-          nextPlanQc,
-          sched.deliveryDate,
-          sched.sewingStartDate,
-          sched.deliveryDate,
-          sched.riskStatus,
-          sched.sewingOps || 1,
-          sched.sewingOps || 1,
-          sample.sample_id
-        ]
-      );
-      updatedCount++;
+      updatesToRun.push([
+        nextSettingStart,
+        sched.patternDate,
+        sched.cuttingDate,
+        sched.sewingStartDate,
+        sched.sewingFinishDate,
+        sched.washingSendDate || null,
+        sched.washingReceiveDate || null,
+        nextPlanQc,
+        sched.deliveryDate,
+        sched.sewingStartDate,
+        sched.deliveryDate,
+        sched.riskStatus,
+        sched.sewingOps || 1,
+        sched.sewingOps || 1,
+        sample.sample_id
+      ]);
     }
   }
 
-  return updatedCount;
+  const SYNC_CONCURRENCY = 10;
+  for (let i = 0; i < updatesToRun.length; i += SYNC_CONCURRENCY) {
+    const chunk = updatesToRun.slice(i, i + SYNC_CONCURRENCY);
+    await Promise.all(
+      chunk.map((params) =>
+        query(
+          `UPDATE sample_order_details SET
+            setting_start_date = ?,
+            plan_pattern_ready = ?,
+            plan_cutting = ?,
+            plan_sewing_start = ?,
+            plan_sewing_finish = ?,
+            plan_washing_send = ?,
+            plan_washing_receive = ?,
+            plan_qc_date = ?,
+            plan_delivery_date = ?,
+            planned_start_date = ?,
+            estimated_finish_date = ?,
+            pcd_risk_status = ?,
+            sewing_operators = ?,
+            allocated_operators = ?
+          WHERE sample_id = ?`,
+          params
+        )
+      )
+    );
+  }
+
+  return updatesToRun.length;
 }
 
 // GET /api/sample-orders
@@ -676,43 +685,50 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /api/sample-orders/bulk (Simpan data Excel parsed rows ke table sample_orders & sample_order_details)
+// POST /api/sample-orders/bulk (Multi-row batch SQL agar cepat di Vercel Serverless, tanggal Plan murni dari formula leadtime)
 router.post('/bulk', async (req, res) => {
   try {
     await ensureSampleOrderColumns();
-    const { items } = req.body;
+    const { items, replaceExisting = false } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, error: 'Daftar sample orders upload kosong' });
     }
 
+    if (replaceExisting) {
+      await query('DELETE FROM scan_logs').catch(() => {});
+      await query('DELETE FROM qc_inspections').catch(() => {});
+      await query('DELETE FROM buyer_feedbacks').catch(() => {});
+      await query('DELETE FROM sample_order_details').catch(() => {});
+      await query('DELETE FROM sample_orders');
+    }
+
     const currentYear = new Date().getFullYear();
     const todayIso = formatDateKey(new Date());
     const baseTimestamp = Date.now();
-    let insertedCount = 0;
 
     // Load live operator capacity, company holidays, and active DB orders for capacity-aware auto-planning
     const [{ holidays, maxCapacity }, existingPending] = await Promise.all([
       getDbPlanningContext(),
-      loadActivePendingOrdersFromDb()
+      replaceExisting ? Promise.resolve([]) : loadActivePendingOrdersFromDb()
     ]);
 
     const preparedBatch = items.map((data, i) => {
       const headerData = data.sample_order || data;
       const detailData = data.sample_order_detail || data;
       const sampleId = headerData.sample_id || detailData.sample_id || data.sample_id || data.id || `SMP-${currentYear}-${baseTimestamp.toString().slice(-4)}-${i + 1}`;
-      const buyerName = headerData.buyer || data.buyer || data.buyer_name || 'General Buyer';
-      const buyerId = headerData.buyer_id || data.buyer_id || `BUY-${buyerName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
+      const buyerName = String(headerData.buyer || data.buyer || data.buyer_name || 'General Buyer').trim();
+      const buyerId = headerData.buyer_id || data.buyer_id || `BUY-${buyerName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'GEN'}`;
       const receivedSrDate = cleanDate(headerData.received_sr_date || data.received_sr_date || data.received_sr) || todayIso;
       const hasPrintEmbro = Boolean(headerData.print_embro !== undefined ? headerData.print_embro : (data.print_embro !== undefined ? data.print_embro : data.has_print_embro));
       const hasWashing = Boolean(headerData.washing !== undefined ? headerData.washing : (data.washing !== undefined ? data.washing : data.has_washing));
       const hasBounding = Boolean(headerData.bounding !== undefined ? headerData.bounding : (data.bounding !== undefined ? data.bounding : data.has_bounding));
       const qtyVal = Math.max(1, Number(headerData.qty || data.qty) || 1);
       const priorityVal = Number(headerData.md_priority_level || data.md_priority_level) || 2;
-      const statusVal = headerData.status_sample || data.status_sample || data.status || 'DRAFT';
+      const statusVal = String(headerData.status_sample || data.status_sample || data.status || 'DRAFT').trim().slice(0, 50);
       const rawSampleType = String(headerData.sample_type || data.sample_type || '').trim();
       const sampleTypeVal = (rawSampleType ? rawSampleType.replace(/\s+/g, '_').toUpperCase() : '1ST_FIT').slice(0, 50);
-      const productItemVal = String(headerData.product_item || data.product_item || 'PANT').trim().toUpperCase().slice(0, 100) || 'PANT';
+      const productItemVal = String(headerData.product_item || data.product_item || 'PANT').trim().toUpperCase().slice(0, 50) || 'PANT';
       const actualSubmitVal = cleanDate(detailData.actual_submit || data.actual_submit || data.actual_sample_submit);
       const actualCompleteVal = cleanDate(detailData.actual_complete || data.actual_complete);
       const actualSewingStartVal = cleanDate(detailData.actual_sewing_start || data.actual_sewing_start);
@@ -777,6 +793,7 @@ router.post('/bulk', async (req, res) => {
         productItemVal,
         actualSubmitVal,
         actualCompleteVal,
+        actualSewingStartVal,
         settingStartDate,
         explicitTargetDue,
         pcdDateVal,
@@ -795,33 +812,63 @@ router.post('/bulk', async (req, res) => {
     ];
     const { schedulesMap } = calculateFleetSampleSchedules(fleetInput, holidays, maxCapacity);
 
-    // Ensure uploaded sample types exist in master sample_types table
-    const uniqueTypes = Array.from(new Set(preparedBatch.map(item => item.sampleTypeVal).filter(Boolean)));
-    for (const typeCode of uniqueTypes) {
-      const existingType = await query('SELECT id FROM sample_types WHERE type_code = ?', [typeCode]).catch(() => []);
-      if (!existingType || existingType.length === 0) {
-        const typeId = `ST-${typeCode.replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'TYPE'}-${Date.now().toString().slice(-4)}`;
-        const typeName = typeCode.replace(/_/g, ' ');
-        const typeInsertSql = isPostgres
-          ? 'INSERT INTO sample_types (id, type_code, type_name) VALUES (?, ?, ?) ON CONFLICT (type_code) DO NOTHING'
-          : 'INSERT IGNORE INTO sample_types (id, type_code, type_name) VALUES (?, ?, ?)';
-        await query(typeInsertSql, [typeId, typeCode, typeName]).catch(() => {});
+    const buildPlaceholders = (rowCount, colCount) => {
+      const single = `(${Array(colCount).fill('?').join(', ')})`;
+      return Array(rowCount).fill(single).join(', ');
+    };
+
+    // 1. Batch upsert unique Buyers (1 query)
+    const uniqueBuyersMap = new Map();
+    for (const item of preparedBatch) {
+      if (item.buyerId && item.buyerName && !uniqueBuyersMap.has(item.buyerId)) {
+        uniqueBuyersMap.set(item.buyerId, {
+          id: item.buyerId,
+          name: item.buyerName,
+          brand_code: item.buyerName.slice(0, 5).toUpperCase()
+        });
       }
+    }
+    const uniqueBuyers = Array.from(uniqueBuyersMap.values());
+    if (uniqueBuyers.length > 0) {
+      const buyerParams = uniqueBuyers.flatMap(b => [b.id, b.name, b.brand_code]);
+      const buyerSql = isPostgres
+        ? `INSERT INTO buyers (id, name, brand_code) VALUES ${buildPlaceholders(uniqueBuyers.length, 3)} ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`
+        : `INSERT INTO buyers (id, name, brand_code) VALUES ${buildPlaceholders(uniqueBuyers.length, 3)} ON DUPLICATE KEY UPDATE name = VALUES(name)`;
+      await query(buyerSql, buyerParams).catch(err => console.warn('[Bulk buyers upsert]', err.message));
     }
 
-    // Ensure uploaded product items exist in master product_items table
-    const uniqueItems = Array.from(new Set(preparedBatch.map(item => item.productItemVal).filter(Boolean)));
-    for (const itemCode of uniqueItems) {
-      const existingItem = await query('SELECT id FROM product_items WHERE item_code = ?', [itemCode]).catch(() => []);
-      if (!existingItem || existingItem.length === 0) {
-        const itemId = `ITM-${itemCode.replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'ITEM'}-${Date.now().toString().slice(-4)}`;
-        const itemName = itemCode.replace(/_/g, ' ');
-        const itemInsertSql = isPostgres
-          ? 'INSERT INTO product_items (id, item_code, item_name) VALUES (?, ?, ?) ON CONFLICT (item_code) DO NOTHING'
-          : 'INSERT IGNORE INTO product_items (id, item_code, item_name) VALUES (?, ?, ?)';
-        await query(itemInsertSql, [itemId, itemCode, itemName]).catch(() => {});
-      }
+    // 2. Batch insert unique Sample Types (1 query)
+    const uniqueTypes = Array.from(new Set(preparedBatch.map(item => item.sampleTypeVal).filter(Boolean)));
+    if (uniqueTypes.length > 0) {
+      const typeParams = uniqueTypes.flatMap((typeCode, idx) => [
+        `ST-${typeCode.replace(/[^A-Z0-9]/g, '').slice(0, 16) || 'TYPE'}-${baseTimestamp.toString().slice(-4)}-${idx + 1}`,
+        typeCode,
+        typeCode.replace(/_/g, ' ')
+      ]);
+      const typeSql = isPostgres
+        ? `INSERT INTO sample_types (id, type_code, type_name) VALUES ${buildPlaceholders(uniqueTypes.length, 3)} ON CONFLICT DO NOTHING`
+        : `INSERT IGNORE INTO sample_types (id, type_code, type_name) VALUES ${buildPlaceholders(uniqueTypes.length, 3)}`;
+      await query(typeSql, typeParams).catch(err => console.warn('[Bulk sample_types upsert]', err.message));
     }
+
+    // 3. Batch insert unique Product Items (1 query)
+    const uniqueItems = Array.from(new Set(preparedBatch.map(item => item.productItemVal).filter(Boolean)));
+    if (uniqueItems.length > 0) {
+      const itemParams = uniqueItems.flatMap((itemCode, idx) => [
+        `ITM-${itemCode.replace(/[^A-Z0-9]/g, '').slice(0, 16) || 'ITEM'}-${baseTimestamp.toString().slice(-4)}-${idx + 1}`,
+        itemCode,
+        itemCode.replace(/_/g, ' ')
+      ]);
+      const itemSql = isPostgres
+        ? `INSERT INTO product_items (id, item_code, item_name) VALUES ${buildPlaceholders(uniqueItems.length, 3)} ON CONFLICT DO NOTHING`
+        : `INSERT IGNORE INTO product_items (id, item_code, item_name) VALUES ${buildPlaceholders(uniqueItems.length, 3)}`;
+      await query(itemSql, itemParams).catch(err => console.warn('[Bulk product_items upsert]', err.message));
+    }
+
+    // 4. Prepare Table A (sample_orders), Table B (sample_order_details), and Scan Logs rows
+    const headerRowArrays = [];
+    const detailRowArrays = [];
+    const scanLogRowArrays = [];
 
     for (let i = 0; i < preparedBatch.length; i++) {
       const {
@@ -842,6 +889,7 @@ router.post('/bulk', async (req, res) => {
         productItemVal,
         actualSubmitVal,
         actualCompleteVal,
+        actualSewingStartVal,
         settingStartDate,
         explicitTargetDue,
         pcdDateVal,
@@ -852,55 +900,124 @@ router.post('/bulk', async (req, res) => {
         mockOrder
       } = preparedBatch[i];
 
-      // Ensure buyer registered in buyers table
-      if (buyerName) {
-        const buyerUpsertSql = isPostgres
-          ? 'INSERT INTO buyers (id, name, brand_code) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name'
-          : 'INSERT INTO buyers (id, name, brand_code) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)';
-        await query(buyerUpsertSql, [buyerId, buyerName, buyerName.slice(0, 5).toUpperCase()]).catch(() => {});
-      }
-
       const sched = schedulesMap[sampleId] || calculateSampleSchedule(mockOrder, holidays);
-      const isPending = isSamplePendingSubmit(mockOrder);
 
-      const planPatternReady = isPending
-        ? sched.patternDate
-        : (cleanDate(detailData.plan_pattern_ready || data.plan_pattern_ready || data.plan_pattern_date) || sched.patternDate);
-      const planCutting = isPending
-        ? sched.cuttingDate
-        : (cleanDate(detailData.plan_cutting || data.plan_cutting || data.plan_cutting_date) || sched.cuttingDate);
-      const planSewingStart = isPending
-        ? sched.sewingStartDate
-        : (cleanDate(detailData.plan_sewing_start || data.plan_sewing_start) || sched.sewingStartDate);
-      const planSewingFinish = isPending
-        ? sched.sewingFinishDate
-        : (cleanDate(detailData.plan_sewing_finish || data.plan_sewing_finish) || sched.sewingFinishDate);
-      const planWashingSend = isPending
-        ? (sched.washingSendDate || null)
-        : (cleanDate(detailData.plan_washing_send || data.plan_washing_send) || sched.washingSendDate || null);
-      const planWashingReceive = isPending
-        ? (sched.washingReceiveDate || null)
-        : (cleanDate(detailData.plan_washing_receive || data.plan_washing_receive) || sched.washingReceiveDate || null);
-      const planDeliveryDate = isPending
-        ? sched.deliveryDate
-        : (cleanDate(detailData.plan_delivery_date || data.plan_delivery_date) || sched.deliveryDate);
-
+      // Seluruh tanggal Plan dihitung murni oleh formula leadtime sistem (tidak mengambil Plan dari Excel)
+      const planPatternReady = sched.patternDate;
+      const planCutting = sched.cuttingDate;
+      const planSewingStart = sched.sewingStartDate;
+      const planSewingFinish = sched.sewingFinishDate;
+      const planWashingSend = sched.washingSendDate || null;
+      const planWashingReceive = sched.washingReceiveDate || null;
+      const planQcDate = planWashingReceive || planSewingFinish;
+      const planDeliveryDate = sched.deliveryDate;
       const finalTargetSubmitDue = explicitTargetDue || planDeliveryDate;
-      const finalRiskStatus = isPending
-        ? sched.riskStatus
-        : (detailData.pcd_risk_status || data.pcd_risk_status || sched.riskStatus);
+      const finalRiskStatus = sched.riskStatus;
 
-      // 1. Insert into Table A: sample_orders
-      const sqlHeader = isPostgres ? `
+      headerRowArrays.push([
+        sampleId,
+        buyerName,
+        buyerId,
+        receivedSrDate,
+        headerData.season || data.season ? String(headerData.season || data.season).trim().slice(0, 80) : null,
+        String(headerData.style || data.style || 'UNKNOWN').trim().slice(0, 100),
+        String(headerData.model || data.model || headerData.style || data.style || 'STD-01').trim().slice(0, 100),
+        String(headerData.size || data.size || 'M').trim().slice(0, 50),
+        statusVal,
+        String(headerData.color || data.color || 'STANDARD').trim().slice(0, 100),
+        qtyVal,
+        boolParam(hasPrintEmbro),
+        boolParam(hasWashing),
+        boolParam(hasBounding),
+        productItemVal,
+        sampleTypeVal,
+        priorityVal,
+        headerData.created_by || data.created_by || 'upload'
+      ]);
+
+      const fabricDate = cleanDate(detailData.date_fabric_received || data.date_fabric_received || data.received_fabric);
+      const isFabricReceived = Boolean(detailData.is_fabric_received || data.is_fabric_received || fabricDate);
+      const finalFabricDate = fabricDate || (isFabricReceived ? receivedSrDate : null);
+
+      const trimDate = cleanDate(detailData.date_trims_received || data.date_trims_received || data.received_trim);
+      const trimStatus = detailData.trim_status || data.trim_status || (trimDate ? 'RECEIVED' : 'NOT_RECEIVED');
+      const finalTrimDate = trimDate || (trimStatus === 'RECEIVED' ? receivedSrDate : null);
+
+      detailRowArrays.push([
+        sampleId,
+        finalFabricDate,
+        finalTrimDate,
+        cleanDate(detailData.date_embro_print_send || data.date_embro_print_send || data.actual_send_print_embro || data.actual_send_embro),
+        cleanDate(detailData.date_embro_print_received || data.date_embro_print_received || data.actual_receive_print_embro || data.actual_receive_embro),
+        cleanDate(detailData.date_washing_send || data.date_washing_send || data.actual_send_washing),
+        cleanDate(detailData.date_washing_received || data.date_washing_received || data.actual_receive_washing),
+        cleanDate(detailData.date_bounding_send || data.date_bounding_send),
+        cleanDate(detailData.date_bounding_received || data.date_bounding_received),
+        planPatternReady,
+        cleanDate(detailData.date_actual_pattern_ready || data.date_actual_pattern_ready || data.actual_pattern_date),
+        planCutting,
+        cleanDate(detailData.date_actual_cutting || data.date_actual_cutting || data.actual_cutting),
+        planSewingStart,
+        actualSewingStartVal,
+        planSewingFinish,
+        cleanDate(detailData.actual_sewing_finish || data.actual_sewing_finish),
+        planWashingSend,
+        planWashingReceive,
+        actualSubmitVal,
+        planQcDate,
+        cleanDate(detailData.actual_qc_date || data.actual_qc_date),
+        cleanDate(detailData.actual_qc_completed || data.actual_qc_completed),
+        actualCompleteVal,
+        planDeliveryDate,
+        finalTargetSubmitDue,
+        cleanDate(detailData.revised_target_date || data.revised_target_date),
+        cleanDate(detailData.x_fty_date || data.x_fty_date),
+        pcdDateVal,
+        cleanDate(detailData.pld_date || data.pld_date),
+        trimStatus,
+        detailData.trim_notes || data.trim_notes || '',
+        mockOrder.operator_name || null,
+        mockOrder.operator_assignments.length,
+        JSON.stringify(mockOrder.operator_assignments),
+        boolParam(detailData.is_bulk_process || data.is_bulk_process),
+        Number(detailData.md_lead_time_days || data.md_lead_time_days) || 10,
+        Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 0.8,
+        sched.sewingOps || Number(detailData.allocated_operators || data.allocated_operators) || 1,
+        sched.sewingDurationDays || Number(detailData.calculated_require_days || data.calculated_require_days) || 1,
+        planSewingStart || todayIso,
+        planDeliveryDate || todayIso,
+        finalRiskStatus,
+        useCustomSewingVal ? sewingOpsVal : sched.sewingOps,
+        sewingProdVal,
+        sched.sewingDurationDays || sewingLeadDaysVal,
+        boolParam(useCustomSewingVal),
+        settingStartDate,
+        detailData.created_by || data.created_by || 'upload'
+      ]);
+
+      scanLogRowArrays.push([
+        `SCN-${baseTimestamp.toString().slice(-6)}-${i + 1}`,
+        sampleId,
+        statusVal,
+        '[]',
+        'Sample order terdaftar via Excel Import ke Sample Room.'
+      ]);
+    }
+
+    // 5. Execute chunked multi-row batch INSERTs (40 rows per query -> ~9 queries for 120 rows)
+    const CHUNK_SIZE = 40;
+    for (let start = 0; start < preparedBatch.length; start += CHUNK_SIZE) {
+      const hChunk = headerRowArrays.slice(start, start + CHUNK_SIZE);
+      const dChunk = detailRowArrays.slice(start, start + CHUNK_SIZE);
+      const lChunk = scanLogRowArrays.slice(start, start + CHUNK_SIZE);
+
+      const sqlHeaderBatch = isPostgres ? `
         INSERT INTO sample_orders (
           sample_id, buyer, buyer_id, received_sr_date, season, style, model, size,
           status_sample, color, qty, print_embro, washing, bounding,
           product_item, sample_type, md_priority_level, created_by
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?
-        ) ON CONFLICT (sample_id) DO UPDATE SET
+        ) VALUES ${buildPlaceholders(hChunk.length, 18)}
+        ON CONFLICT (sample_id) DO UPDATE SET
           buyer = EXCLUDED.buyer,
           received_sr_date = EXCLUDED.received_sr_date,
           season = EXCLUDED.season,
@@ -922,11 +1039,8 @@ router.post('/bulk', async (req, res) => {
           sample_id, buyer, buyer_id, received_sr_date, season, style, model, size,
           status_sample, color, qty, print_embro, washing, bounding,
           product_item, sample_type, md_priority_level, created_by
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?
-        ) ON DUPLICATE KEY UPDATE
+        ) VALUES ${buildPlaceholders(hChunk.length, 18)}
+        ON DUPLICATE KEY UPDATE
           buyer = VALUES(buyer),
           received_sr_date = VALUES(received_sr_date),
           season = VALUES(season),
@@ -945,39 +1059,9 @@ router.post('/bulk', async (req, res) => {
           updated_at = NOW()
       `;
 
-      const headerValues = [
-        sampleId,
-        buyerName,
-        buyerId,
-        receivedSrDate,
-        headerData.season || data.season || null,
-        headerData.style || data.style || 'UNKNOWN',
-        headerData.model || data.model || 'STD-01',
-        headerData.size || data.size || 'M',
-        statusVal,
-        headerData.color || data.color || 'STANDARD',
-        qtyVal,
-        boolParam(hasPrintEmbro),
-        boolParam(hasWashing),
-        boolParam(hasBounding),
-        productItemVal,
-        sampleTypeVal,
-        priorityVal,
-        headerData.created_by || data.created_by || 'upload'
-      ];
+      await query(sqlHeaderBatch, hChunk.flat());
 
-      await query(sqlHeader, headerValues);
-
-      // 2. Insert into Table B: sample_order_details
-      const fabricDate = cleanDate(detailData.date_fabric_received || data.date_fabric_received || data.received_fabric);
-      const isFabricReceived = Boolean(detailData.is_fabric_received || data.is_fabric_received || fabricDate);
-      const finalFabricDate = fabricDate || (isFabricReceived ? receivedSrDate : null);
-
-      const trimDate = cleanDate(detailData.date_trims_received || data.date_trims_received || data.received_trim);
-      const trimStatus = detailData.trim_status || data.trim_status || (trimDate ? 'RECEIVED' : 'NOT_RECEIVED');
-      const finalTrimDate = trimDate || (trimStatus === 'RECEIVED' ? receivedSrDate : null);
-
-      const sqlDetails = isPostgres ? `
+      const sqlDetailsBatch = isPostgres ? `
         INSERT INTO sample_order_details (
           sample_id, date_fabric_received, date_trims_received,
           date_embro_print_send, date_embro_print_received,
@@ -997,26 +1081,8 @@ router.post('/bulk', async (req, res) => {
           allocated_operators, calculated_require_days, planned_start_date, estimated_finish_date,
           pcd_risk_status, sewing_operators, sewing_productivity, sewing_lead_time_days, use_custom_sewing,
           setting_start_date, created_by
-        ) VALUES (
-          ?, ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?,
-          ?, ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?
-        ) ON CONFLICT (sample_id) DO UPDATE SET
+        ) VALUES ${buildPlaceholders(dChunk.length, 49)}
+        ON CONFLICT (sample_id) DO UPDATE SET
           date_fabric_received = EXCLUDED.date_fabric_received,
           date_trims_received = EXCLUDED.date_trims_received,
           date_embro_print_send = EXCLUDED.date_embro_print_send,
@@ -1045,6 +1111,10 @@ router.post('/bulk', async (req, res) => {
           pcd_risk_status = EXCLUDED.pcd_risk_status,
           setting_start_date = EXCLUDED.setting_start_date,
           operator_name = EXCLUDED.operator_name,
+          operator_count = EXCLUDED.operator_count,
+          operator_assignments = EXCLUDED.operator_assignments,
+          sewing_operators = EXCLUDED.sewing_operators,
+          allocated_operators = EXCLUDED.allocated_operators,
           updated_at = NOW()
       ` : `
         INSERT INTO sample_order_details (
@@ -1066,26 +1136,8 @@ router.post('/bulk', async (req, res) => {
           allocated_operators, calculated_require_days, planned_start_date, estimated_finish_date,
           pcd_risk_status, sewing_operators, sewing_productivity, sewing_lead_time_days, use_custom_sewing,
           setting_start_date, created_by
-        ) VALUES (
-          ?, ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?, ?,
-          ?,
-          ?, ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?
-        ) ON DUPLICATE KEY UPDATE
+        ) VALUES ${buildPlaceholders(dChunk.length, 49)}
+        ON DUPLICATE KEY UPDATE
           date_fabric_received = VALUES(date_fabric_received),
           date_trims_received = VALUES(date_trims_received),
           date_embro_print_send = VALUES(date_embro_print_send),
@@ -1114,80 +1166,35 @@ router.post('/bulk', async (req, res) => {
           pcd_risk_status = VALUES(pcd_risk_status),
           setting_start_date = VALUES(setting_start_date),
           operator_name = VALUES(operator_name),
+          operator_count = VALUES(operator_count),
+          operator_assignments = VALUES(operator_assignments),
+          sewing_operators = VALUES(sewing_operators),
+          allocated_operators = VALUES(allocated_operators),
           updated_at = NOW()
       `;
 
-      const detailValues = [
-        sampleId,
-        finalFabricDate,
-        finalTrimDate,
-        cleanDate(detailData.date_embro_print_send || data.date_embro_print_send || data.actual_send_print_embro || data.actual_send_embro),
-        cleanDate(detailData.date_embro_print_received || data.date_embro_print_received || data.actual_receive_print_embro || data.actual_receive_embro),
-        cleanDate(detailData.date_washing_send || data.date_washing_send || data.actual_send_washing),
-        cleanDate(detailData.date_washing_received || data.date_washing_received || data.actual_receive_washing),
-        cleanDate(detailData.date_bounding_send || data.date_bounding_send),
-        cleanDate(detailData.date_bounding_received || data.date_bounding_received),
-        planPatternReady,
-        cleanDate(detailData.date_actual_pattern_ready || data.date_actual_pattern_ready || data.actual_pattern_date),
-        planCutting,
-        cleanDate(detailData.date_actual_cutting || data.date_actual_cutting || data.actual_cutting),
-        planSewingStart,
-        cleanDate(detailData.actual_sewing_start || data.actual_sewing_start),
-        planSewingFinish,
-        cleanDate(detailData.actual_sewing_finish || data.actual_sewing_finish),
-        planWashingSend,
-        planWashingReceive,
-        actualSubmitVal,
-        isPending ? (planWashingReceive || planSewingFinish) : (cleanDate(detailData.plan_qc_date || data.plan_qc_date) || planWashingReceive || planSewingFinish),
-        cleanDate(detailData.actual_qc_date || data.actual_qc_date),
-        cleanDate(detailData.actual_qc_completed || data.actual_qc_completed),
-        actualCompleteVal,
-        planDeliveryDate,
-        finalTargetSubmitDue,
-        cleanDate(detailData.revised_target_date || data.revised_target_date),
-        cleanDate(detailData.x_fty_date || data.x_fty_date),
-        pcdDateVal,
-        cleanDate(detailData.pld_date || data.pld_date),
-        trimStatus,
-        detailData.trim_notes || data.trim_notes || '',
-        mockOrder.operator_name || null,
-        mockOrder.operator_assignments.length,
-        JSON.stringify(mockOrder.operator_assignments),
-        boolParam(detailData.is_bulk_process || data.is_bulk_process),
-        Number(detailData.md_lead_time_days || data.md_lead_time_days) || 10,
-        Number(detailData.target_productivity_per_op_day || data.target_productivity_per_op_day) || 0.8,
-        sched.sewingOps || Number(detailData.allocated_operators || data.allocated_operators) || 1,
-        sched.sewingDurationDays || Number(detailData.calculated_require_days || data.calculated_require_days) || 1,
-        planSewingStart || todayIso,
-        planDeliveryDate || todayIso,
-        finalRiskStatus,
-        useCustomSewingVal ? sewingOpsVal : sched.sewingOps,
-        sewingProdVal,
-        useCustomSewingVal ? sched.sewingDurationDays : sewingLeadDaysVal,
-        boolParam(useCustomSewingVal),
-        settingStartDate,
-        detailData.created_by || data.created_by || 'upload'
-      ];
+      await query(sqlDetailsBatch, dChunk.flat());
 
-      await query(sqlDetails, detailValues);
-      insertedCount++;
-
-      // Scan log for initial registration
-      await query(
-        'INSERT INTO scan_logs (scan_id, sample_id, stage, operator_ids, notes) VALUES (?, ?, ?, ?, ?)',
-        [`SCN-${Date.now().toString().slice(-6)}-${i + 1}`, sampleId, statusVal, '[]', 'Sample order terdaftar via Excel Import ke Sample Room.']
-      ).catch(() => {});
+      const sqlLogsBatch = isPostgres
+        ? `INSERT INTO scan_logs (scan_id, sample_id, stage, operator_ids, notes) VALUES ${buildPlaceholders(lChunk.length, 5)} ON CONFLICT DO NOTHING`
+        : `INSERT IGNORE INTO scan_logs (scan_id, sample_id, stage, operator_ids, notes) VALUES ${buildPlaceholders(lChunk.length, 5)}`;
+      await query(sqlLogsBatch, lChunk.flat()).catch(() => {});
     }
 
-    await syncActiveSampleSchedulesInDb().catch(() => {});
+    if (!replaceExisting && existingPending.length > 0) {
+      await syncActiveSampleSchedulesInDb().catch(() => {});
+    }
 
     res.json({
       success: true,
-      message: `Berhasil memproses upload & memisahkan ${insertedCount} order ke 2 tabel (sample_orders & sample_order_details)`,
-      inserted_count: insertedCount,
+      message: replaceExisting
+        ? `Data lama dikosongkan dan ${preparedBatch.length} sample order berhasil disimpan ke 2 tabel (Plan dihitung otomatis oleh formula leadtime).`
+        : `Berhasil memproses upload & menyimpan ${preparedBatch.length} sample order ke 2 tabel (sample_orders & sample_order_details).`,
+      inserted_count: preparedBatch.length,
+      replaced_existing: Boolean(replaceExisting),
       tables: {
-        sample_orders: insertedCount,
-        sample_order_details: insertedCount
+        sample_orders: preparedBatch.length,
+        sample_order_details: preparedBatch.length
       }
     });
   } catch (err) {

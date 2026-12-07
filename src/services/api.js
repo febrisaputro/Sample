@@ -67,7 +67,8 @@ export async function checkBackendHealth() {
 // ---------------- SAMPLE ORDERS ----------------
 export const fetchSampleOrders = (params = {}) => fetchList('/sample-orders', params);
 export const createSampleOrder = (sampleData) => sendRequest('/sample-orders', 'POST', sampleData);
-export const saveBulkSampleOrders = (orders) => sendRequest('/sample-orders/bulk', 'POST', { items: orders });
+export const saveBulkSampleOrders = (orders, replaceExisting = false) =>
+  sendRequest('/sample-orders/bulk', 'POST', { items: orders, replaceExisting });
 export const advanceSampleStage = (sampleId, nextStage, operatorIds = [], notes = '', customDate = null) =>
   sendRequest(`/sample-orders/${sampleId}/stage`, 'PUT', { nextStage, operator_ids: operatorIds, notes, custom_date: customDate });
 export const holdSampleOrder = (sampleId, reason, customDate = null) =>

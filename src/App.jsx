@@ -832,34 +832,46 @@ export default function App() {
   };
 
   // Action: Add bulk samples from Excel (auto-planned considering available operators)
-  const handleAddBulkSamples = async (newSamples) => {
-    const enrichedBatch = enrichBulkSamplesWithAutoPlan(newSamples, sampleOrders, operators, holidays).map(s => ({
+  const handleAddBulkSamples = async (newSamples, replaceExisting = false) => {
+    const baseExisting = replaceExisting ? [] : sampleOrders;
+    const enrichedBatch = enrichBulkSamplesWithAutoPlan(newSamples, baseExisting, operators, holidays).map(s => ({
       ...s,
       target_submit_due_date: s.target_submit_due_date || s.plan_delivery_date
     }));
 
-    let result = { success: true };
+    let result = { success: true, inserted_count: enrichedBatch.length };
     if (dbStatus.online && dbStatus.dbConnected) {
-      result = await saveBulkSampleOrders(newSamples);
-      const [liveOrders, liveBuyers, liveTypes, liveItems] = await Promise.all([
+      result = await saveBulkSampleOrders(newSamples, replaceExisting);
+      if (result && result.success === false) {
+        return result;
+      }
+
+      const [liveOrders, liveBuyers, liveTypes, liveItems, liveScanLogs] = await Promise.all([
         fetchSampleOrders(),
         fetchBuyers(),
         fetchSampleTypes(),
-        fetchProductItems()
+        fetchProductItems(),
+        fetchScanLogs()
       ]);
       if (liveBuyers !== null) setBuyers(liveBuyers);
       if (liveTypes !== null) setSampleTypes(liveTypes);
       if (liveItems !== null) setProductItems(liveItems);
+      if (liveScanLogs !== null) setScanLogs(liveScanLogs);
       if (liveOrders !== null) {
         setSampleOrders(liveOrders);
       } else {
-        setSampleOrders(prev => rebalanceActiveSampleOrders([...enrichedBatch, ...prev], operators, holidays));
+        setSampleOrders(prev =>
+          rebalanceActiveSampleOrders(replaceExisting ? enrichedBatch : [...enrichedBatch, ...prev], operators, holidays)
+        );
       }
-    } else {
-      setSampleOrders(prev => rebalanceActiveSampleOrders([...enrichedBatch, ...prev], operators, holidays));
+      return result;
     }
 
-    // Create initial scan logs
+    setSampleOrders(prev =>
+      rebalanceActiveSampleOrders(replaceExisting ? enrichedBatch : [...enrichedBatch, ...prev], operators, holidays)
+    );
+
+    // Create initial scan logs (offline fallback)
     const newLogs = newSamples.map((sample, idx) => ({
       scan_id: `SCN-${Date.now().toString().slice(-4)}-${idx + 1}`,
       sample_id: sample.sample_id,
@@ -868,7 +880,7 @@ export default function App() {
       scanned_at: new Date().toISOString(),
       notes: 'Sample order terdaftar via Upload File Excel (sample_orders & sample_order_details).'
     }));
-    setScanLogs(prev => [...newLogs, ...prev]);
+    setScanLogs(prev => (replaceExisting ? newLogs : [...newLogs, ...prev]));
     return result;
   };
 

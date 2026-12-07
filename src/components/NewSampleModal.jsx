@@ -88,6 +88,7 @@ export default function NewSampleModal({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [sampleTypeFilter, setSampleTypeFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+  const [replaceExisting, setReplaceExisting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const pageSize = 15;
   const fileInputRef = useRef(null);
@@ -157,6 +158,7 @@ export default function NewSampleModal({
     setStatusFilter('ALL');
     setSampleTypeFilter('ALL');
     setCurrentPage(1);
+    setReplaceExisting(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -444,17 +446,12 @@ export default function NewSampleModal({
             const isBoundingNo = ['n', 'no', 'tidak', 'false', '0', 'none', 'na', 'n/a', '-'].includes(String(rawBounding).trim().toLowerCase());
             const hasBounding = !isBoundingNo && normalizeBool(rawBounding);
 
-            // Production & Planning Dates
-            const patternPlan = parseExcelDate(getCellValue(row, 'Pattern Plan'));
+            // Production Actual Dates Only (seluruh Tanggal Plan dihitung otomatis oleh formula leadtime sistem)
             const patternActual = parseExcelDate(getCellValue(row, 'Pattern Actual'));
-            const cutPlan = parseExcelDate(getCellValue(row, 'Cut-load Plan'));
             const cutActual = parseExcelDate(getCellValue(row, 'Cut-load Actual'));
-            const sewStartPlan = parseExcelDate(getCellValue(row, 'Sewing Start Plan'));
             const sewActualStart = parseExcelDate(getCellValue(row, 'Sewing Actual Start'));
             const sewActualFinish = parseExcelDate(getCellValue(row, 'Sewing Actual Finish'));
-            const washQcPlan = parseExcelDate(getCellValue(row, 'Wash-QC Plan'));
             const washQcActual = parseExcelDate(getCellValue(row, 'Wash-QC Actual'));
-            const sendingPlan = parseExcelDate(getCellValue(row, 'Sending Plan'));
             const sendingActual = parseExcelDate(getCellValue(row, 'Sending Actual'));
             const revisedTargetDate = parseExcelDate(getCellValue(row, 'Revised Target Date'));
             const settingStartPlan = parseExcelDate(getCellValue(row, 'Setting Start')) || sewActualStart || null;
@@ -513,13 +510,13 @@ export default function NewSampleModal({
               date_washing_received: washQcActual || null, // 7. Date Washing received
               date_bounding_send: null, // 8. Date Bounding send
               date_bounding_received: null, // 9. Date Bounding received
-              plan_pattern_ready: patternPlan, // 10. Plan Pattern Ready
+              plan_pattern_ready: null, // 10. Plan Pattern Ready (auto formula)
               date_actual_pattern_ready: patternActual, // 11. Date Actual Pattern ready
-              plan_cutting: cutPlan, // 12. Plan Cutting
+              plan_cutting: null, // 12. Plan Cutting (auto formula)
               date_actual_cutting: cutActual, // 13. Date Actual Cutting
-              plan_sewing_start: sewStartPlan, // 14. Plan Sewing start
+              plan_sewing_start: null, // 14. Plan Sewing start (auto formula)
               actual_sewing_start: sewActualStart, // 15. Actual Sewing start
-              plan_sewing_finish: sewActualFinish || sewStartPlan, // 16. Plan Sewing Finish
+              plan_sewing_finish: null, // 16. Plan Sewing Finish (auto formula)
               actual_sewing_finish: sewActualFinish, // 17. Actual Sewing finish
               actual_submit: sendingActual, // 18. Actual Submit (Date Submit sample ke buyer)
               created_at: currentTimestamp, // 19. create at (datetime)
@@ -527,14 +524,14 @@ export default function NewSampleModal({
 
               // Additional operational milestones
               x_fty_date: xFtyDate,
-              pcd_date: pcdDateVal || sendingPlan || null,
+              pcd_date: pcdDateVal || null,
               pld_date: pldDate,
-              plan_qc_date: washQcPlan,
+              plan_qc_date: null,
               actual_qc_date: washQcActual,
               actual_qc_completed: actualComplete || (status === 'COMPLETED' ? todayIso : null),
               actual_complete: actualComplete,
-              plan_delivery_date: sendingPlan,
-              target_submit_due_date: sendingPlan || revisedTargetDate || null,
+              plan_delivery_date: null,
+              target_submit_due_date: revisedTargetDate || null,
               revised_target_date: revisedTargetDate,
               trim_status: trimStatus,
               trim_notes: trimStatus === 'RECEIVED' ? 'Trims & accessories lengkap.' : 'Menunggu trims dari supplier.',
@@ -549,8 +546,8 @@ export default function NewSampleModal({
               sewing_productivity: 0.8,
               calculated_require_days: Math.ceil(qty / 0.8) || 1,
               setting_start_date: settingStartPlan,
-              planned_start_date: sewStartPlan || cutPlan || todayIso,
-              estimated_finish_date: sendingPlan || revisedTargetDate || todayIso,
+              planned_start_date: null,
+              estimated_finish_date: null,
               pcd_risk_status: 'SAFE_ON_TIME'
             };
 
@@ -575,7 +572,7 @@ export default function NewSampleModal({
               received_sr: receivedSr,
               received_sr_date: receivedSr,
               x_fty_date: xFtyDate,
-              pcd_date: pcdDateVal || sendingPlan || null,
+              pcd_date: pcdDateVal || null,
               pld_date: pldDate,
               created_by: 'upload',
               print_embro: hasPrintEmbro,
@@ -594,13 +591,13 @@ export default function NewSampleModal({
               date_washing_received: washQcActual || null,
               date_bounding_send: null,
               date_bounding_received: null,
-              plan_pattern_ready: patternPlan,
+              plan_pattern_ready: null,
               date_actual_pattern_ready: patternActual,
-              plan_cutting: cutPlan,
+              plan_cutting: null,
               date_actual_cutting: cutActual,
-              plan_sewing_start: sewStartPlan,
+              plan_sewing_start: null,
               actual_sewing_start: sewActualStart,
-              plan_sewing_finish: sewActualFinish || sewStartPlan,
+              plan_sewing_finish: null,
               actual_sewing_finish: sewActualFinish,
               actual_submit: sendingActual,
 
@@ -630,14 +627,14 @@ export default function NewSampleModal({
               actual_sample_submit: sendingActual,
               actual_bbr_submit: null,
 
-              // Planning leadtimes
-              plan_pattern_date: patternPlan,
-              plan_cutting_date: cutPlan,
-              plan_washing_send: washQcPlan,
-              plan_washing_receive: washQcPlan,
-              plan_qc_date: washQcPlan,
-              plan_delivery_date: sendingPlan,
-              target_submit_due_date: sendingPlan || revisedTargetDate || null,
+              // Planning leadtimes (dihitung otomatis oleh enrichBulkSamplesWithAutoPlan)
+              plan_pattern_date: null,
+              plan_cutting_date: null,
+              plan_washing_send: null,
+              plan_washing_receive: null,
+              plan_qc_date: null,
+              plan_delivery_date: null,
+              target_submit_due_date: revisedTargetDate || null,
               revised_target_date: revisedTargetDate,
 
               operator_count: assignedOpCount,
@@ -651,8 +648,8 @@ export default function NewSampleModal({
               sewing_productivity: 0.8,
               calculated_require_days: Math.ceil(qty / 0.8) || 1,
               setting_start_date: settingStartPlan,
-              planned_start_date: sewStartPlan || cutPlan || todayIso,
-              estimated_finish_date: sendingPlan || revisedTargetDate || todayIso,
+              planned_start_date: null,
+              estimated_finish_date: null,
               pcd_risk_status: 'SAFE_ON_TIME',
 
               created_at: currentTimestamp,
@@ -672,7 +669,7 @@ export default function NewSampleModal({
 
           const autoPlannedRows = enrichBulkSamplesWithAutoPlan(
             mappedRows,
-            sampleOrders,
+            replaceExisting ? [] : sampleOrders,
             operators,
             holidays
           );
@@ -720,7 +717,7 @@ export default function NewSampleModal({
     setIsDragging(false);
   };
 
-  // ---------------- DOWNLOAD TEMPLATE EXCEL ----------------
+  // ---------------- DOWNLOAD TEMPLATE EXCEL (33 KOLOM - ACTUAL ONLY) ----------------
   const handleDownloadTemplate = () => {
     const headers = [
       'BUYER',
@@ -748,16 +745,11 @@ export default function NewSampleModal({
       'COLOUR',
       'QTY',
       'MD_PRIORITY_LEVEL',
-      'Pattern Plan',
       'Pattern Actual',
-      'Cut-load Plan',
       'Cut-load Actual',
-      'Sewing Start Plan',
       'Sewing Actual Start',
       'Sewing Actual Finish',
-      'Wash-QC Plan',
       'Wash-QC Actual',
-      'Sending Plan',
       'Sending Actual',
       'Revised Target Date',
       'Operator'
@@ -790,16 +782,11 @@ export default function NewSampleModal({
         'COLOUR': 'BLACK',
         'QTY': 2,
         'MD_PRIORITY_LEVEL': 1,
-        'Pattern Plan': '2026-10-20',
         'Pattern Actual': '2026-10-21',
-        'Cut-load Plan': '2026-10-22',
         'Cut-load Actual': '2026-10-22',
-        'Sewing Start Plan': '2026-10-24',
         'Sewing Actual Start': '',
         'Sewing Actual Finish': '',
-        'Wash-QC Plan': '2026-10-26',
         'Wash-QC Actual': '',
-        'Sending Plan': '2026-10-28',
         'Sending Actual': '',
         'Revised Target Date': '',
         'Operator': 'Budi Santoso'
@@ -830,16 +817,11 @@ export default function NewSampleModal({
         'COLOUR': 'NAVY',
         'QTY': 3,
         'MD_PRIORITY_LEVEL': 2,
-        'Pattern Plan': '2026-10-21',
         'Pattern Actual': '',
-        'Cut-load Plan': '2026-10-23',
         'Cut-load Actual': '',
-        'Sewing Start Plan': '2026-10-25',
         'Sewing Actual Start': '',
         'Sewing Actual Finish': '',
-        'Wash-QC Plan': '2026-10-28',
         'Wash-QC Actual': '',
-        'Sending Plan': '2026-10-30',
         'Sending Actual': '',
         'Revised Target Date': '',
         'Operator': 'Siti Rahma'
@@ -870,16 +852,11 @@ export default function NewSampleModal({
         'COLOUR': 'KHAKI',
         'QTY': 2,
         'MD_PRIORITY_LEVEL': 2,
-        'Pattern Plan': '2026-10-22',
         'Pattern Actual': '',
-        'Cut-load Plan': '2026-10-24',
         'Cut-load Actual': '',
-        'Sewing Start Plan': '2026-10-26',
         'Sewing Actual Start': '',
         'Sewing Actual Finish': '',
-        'Wash-QC Plan': '2026-10-29',
         'Wash-QC Actual': '',
-        'Sending Plan': '2026-11-01',
         'Sending Actual': '',
         'Revised Target Date': '',
         'Operator': ''
@@ -910,16 +887,11 @@ export default function NewSampleModal({
         'COLOUR': 'OLIVE',
         'QTY': 1,
         'MD_PRIORITY_LEVEL': 3,
-        'Pattern Plan': '2026-10-23',
         'Pattern Actual': '',
-        'Cut-load Plan': '2026-10-25',
         'Cut-load Actual': '',
-        'Sewing Start Plan': '2026-10-27',
         'Sewing Actual Start': '',
         'Sewing Actual Finish': '',
-        'Wash-QC Plan': '2026-10-30',
         'Wash-QC Actual': '',
-        'Sending Plan': '2026-11-02',
         'Sending Actual': '',
         'Revised Target Date': '',
         'Operator': ''
@@ -944,17 +916,34 @@ export default function NewSampleModal({
       return;
     }
 
+    if (replaceExisting) {
+      const ok = window.confirm(
+        `Perhatian: Seluruh data Sample Orders lama di database akan DIKOSONGKAN lalu diganti dengan ${parsedRows.length} order baru dari Excel ini. Lanjutkan?`
+      );
+      if (!ok) return;
+    }
+
     setIsSaving(true);
     setErrorMsg('');
+    setSaveSuccessMsg(null);
 
     try {
       if (onAddBulkSamples) {
-        const res = await onAddBulkSamples(parsedRows);
+        const res = await onAddBulkSamples(parsedRows, replaceExisting);
         setIsSaving(false);
-        setSaveSuccessMsg(`Berhasil memproses upload & memisahkan ${parsedRows.length} sample order ke 2 tabel database (sample_orders & sample_order_details)!`);
+        if (res && res.success === false) {
+          setErrorMsg('Gagal menyimpan ke database: ' + (res.error || 'Terjadi kesalahan server/timeout. Coba ulangi.'));
+          return;
+        }
+        const savedCount = res?.inserted_count || parsedRows.length;
+        setSaveSuccessMsg(
+          replaceExisting
+            ? `Berhasil mengosongkan data lama & menyimpan ${savedCount} sample order baru ke Supabase (seluruh Tanggal Plan dihitung otomatis oleh formula leadtime)!`
+            : `Berhasil menyimpan ${savedCount} sample order ke 2 tabel database (sample_orders & sample_order_details)!`
+        );
         setTimeout(() => {
           handleClose();
-        }, 1500);
+        }, 1600);
       } else {
         // Fallback single additions
         parsedRows.forEach(item => {
@@ -1653,7 +1642,7 @@ export default function NewSampleModal({
                     <Upload size={16} color="var(--primary)" /> Unggah Berkas Order Sample Excel
                   </h4>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                    Mendukung 38 header kolom terstandarisasi termasuk semua field wajib sample_orders (BUYER, RECEIVED SR, STYLE, MODEL, PRODUCT_ITEM, SIZE, SAMPLE_TYPE, Status, COLOUR, QTY, MD_PRIORITY_LEVEL, Material Gates, Timestamps, Operator).
+                    Mendukung 33 header kolom (Data Order & Tanggal Aktual aktivitas saja — seluruh Tanggal Plan otomatis dihitung oleh formula leadtime sistem).
                   </p>
                 </div>
 
@@ -1662,7 +1651,7 @@ export default function NewSampleModal({
                   className="btn-secondary"
                   onClick={handleDownloadTemplate}
                   style={{ fontSize: '0.74rem', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
-                  title="Unduh berkas Excel contoh dengan 38 header lengkap (termasuk SAMPLE_TYPE: FIT, PPS, GMT, MA; PRODUCT_ITEM; MD_PRIORITY_LEVEL)"
+                  title="Unduh template Excel 33 kolom (Data Order & Tanggal Aktual saja — seluruh Tanggal Plan otomatis dihitung formula leadtime)"
                 >
                   <Download size={14} color="var(--accent-emerald)" /> Unduh Template Excel (.xlsx)
                 </button>
@@ -2628,17 +2617,54 @@ export default function NewSampleModal({
 
             {/* Bottom Footer Actions ("lalu proses entry ke database 2 tabel") */}
             <div style={{ 
-              padding: '14px 24px', 
+              padding: '12px 24px', 
               borderTop: '1px solid var(--border-subtle)', 
               background: 'var(--bg-primary)', 
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
               flexShrink: 0 
             }}>
-              <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Database size={14} color="var(--primary)" />
-                <span>Data otomatis dipisahkan ke 2 tabel database: table <strong>sample_orders</strong> (18 field header) & table <strong>sample_order_details</strong> (20 field detail milestone).</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    color: replaceExisting ? '#fca5a5' : 'var(--text-main)',
+                    background: replaceExisting ? 'rgba(239, 68, 68, 0.14)' : 'rgba(255, 255, 255, 0.03)',
+                    border: replaceExisting ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid var(--border-medium)',
+                    padding: '6px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    cursor: 'pointer',
+                    userSelect: 'none'
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={replaceExisting}
+                    disabled={isSaving}
+                    onChange={(e) => {
+                      const nextChecked = e.target.checked;
+                      setReplaceExisting(nextChecked);
+                      if (parsedRows.length > 0) {
+                        setParsedRows(prev =>
+                          enrichBulkSamplesWithAutoPlan(prev, nextChecked ? [] : sampleOrders, operators, holidays)
+                        );
+                      }
+                    }}
+                    style={{ accentColor: '#ef4444', width: 15, height: 15, cursor: 'pointer' }}
+                  />
+                  <span>Kosongkan semua data Sample Orders lama di Supabase sebelum simpan (Replace All)</span>
+                </label>
+                <div style={{ fontSize: '0.71rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Database size={13} color="var(--primary)" />
+                  <span>Tanggal Plan dihitung otomatis oleh formula leadtime sistem & disimpan batch cepat ke <strong>sample_orders</strong> + <strong>sample_order_details</strong>.</span>
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>
@@ -2655,17 +2681,27 @@ export default function NewSampleModal({
                   className="btn-primary"
                   onClick={handleSaveBulkOrders}
                   disabled={parsedRows.length === 0 || isSaving}
-                  style={{ minWidth: 230, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                  style={{
+                    minWidth: 230,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    background: replaceExisting ? 'linear-gradient(135deg, #ef4444, #dc2626)' : undefined
+                  }}
                 >
                   {isSaving ? (
                     <>
                       <RefreshCw size={15} className="animate-spin" />
-                      <span>Menyimpan ke 2 Tabel Database...</span>
+                      <span>{replaceExisting ? 'Mengosongkan & Menyimpan...' : 'Menyimpan ke Database...'}</span>
                     </>
                   ) : (
                     <>
                       <Database size={15} />
-                      <span>Simpan {parsedRows.length > 0 ? `(${parsedRows.length}) ` : ''}ke 2 Tabel Database</span>
+                      <span>
+                        {replaceExisting ? 'Kosongkan & Upload ' : 'Simpan '}
+                        {parsedRows.length > 0 ? `(${parsedRows.length}) ` : ''}Order
+                      </span>
                     </>
                   )}
                 </button>

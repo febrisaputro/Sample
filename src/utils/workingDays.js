@@ -730,7 +730,6 @@ export function enrichBulkSamplesWithAutoPlan(newSamples = [], existingSampleOrd
   ];
   const { schedulesMap } = calculateFleetSampleSchedules(combined, holidaysList, capacity);
   return newSamples.map(sample => {
-    if (!isSamplePendingSubmit(sample)) return sample;
     const sched = schedulesMap[sample.sample_id] || calculateSampleSchedule(sample, holidaysList);
     return applyScheduleToSampleObject(sample, sched);
   });

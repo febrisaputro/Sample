@@ -264,7 +264,7 @@ All `/api/*` routes except `GET /api/health` require `Authorization: Bearer <sup
 1. **`schema.sql` at root is outdated** (early 8-table Postgres draft). Always use `supabase/schema.sql` for Supabase and `schema_mysql.sql` for local MySQL.
 2. **`backup mysql/`** holds local MariaDB binary files (`ibdata1` ~80MB) and is excluded by `.gitignore`. Never commit it to GitHub.
 3. **Excel Template Header Mappings**:
-   - Sample Order bulk Excel expects 38 columns in `NewSampleModal.jsx` (`handleDownloadTemplate`) including all mandatory `sample_orders` fields (`BUYER`, `RECEIVED SR`, `STYLE`, `MODEL`, `PRODUCT_ITEM`, `SIZE`, `SAMPLE_TYPE` (`FIT`/`PPS`/`GMT`/`MA`), `Status`, `COLOUR`, `QTY`, `MD_PRIORITY_LEVEL`, `PRINT/ EMBRO`, `WASH`, `BOUNDING`).
+   - Sample Order bulk Excel uses 33 Actual-only columns in `NewSampleModal.jsx` (`handleDownloadTemplate`) — all 5 manual `* Plan` columns were removed so `workingDays.js` / `POST /api/sample-orders/bulk` computes 100% of Plan dates from the leadtime formula; supports `replaceExisting` ("Replace All") and chunked multi-row batch SQL inserts.
    - Pre-Production bulk Excel uses smart fuzzy mapping in `PreProductionFollowUp.jsx` (`REQUIRED_COLUMNS_CONFIG` L46).
 4. **QC File Uploads on Vercel**: Stored as Base64 Data URLs in `qc_inspections.actual_measurement_file_url`. Vercel enforces a 4.5 MB serverless request limit, so `QcInspectionSuite.jsx` validates `<= 3.2 MB`. If larger attachments are needed later, migrate uploads to Supabase Storage bucket.
 5. **Recommended Future Modularization** (if editing large views): `PreProductionFollowUp.jsx` (3,739 lines) and `NewSampleModal.jsx` (2,401 lines) can be split into sub-components cleanly without altering `App.jsx` props.
